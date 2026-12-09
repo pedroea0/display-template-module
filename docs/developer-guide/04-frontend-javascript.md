@@ -48,6 +48,7 @@ Pure helpers (also loaded by the Node tests):
 | `NS.format` | `number(v, pattern, locale)` (Perspective's own NumberFormat with an `Intl` fallback), `value(enc, opts)` (the value text rules), `parseInput(text, dataType, locale)` (strict setpoint parsing: grouping separators refused, type ranges checked) |
 | `NS.time` | `format(ms, pattern, tz)` with tokens `YYYY YY MMMM MMM MM M DD D HH H hh h mm ss SSS A ZZ`, `zonedToEpoch`, `resolveZone`, `subtractCalendar` (months/years in a zone) |
 | `NS.quality`, `NS.alarm` | quality level of a pushed quality; alarm priority names ↔ 0..4 |
+| `NS.units` | `unitConversions` entries (display only): `normalize` (drops an entry it cannot trust), `find(list, engUnit)` (degree spellings are one unit), `apply` / `invert`, `pattern`. The Display Template converts in `resolve`; the chart converts once at ingest (`SeriesStore`: `convKind` value / delta / square / none, `setUnit` re-maps stored values) |
 | `NS.props` | reducer helpers: deep merge over defaults, coercion, `style(tree, path)`, colour hygiene (`CSS.supports`) |
 | `NS.i18n` | `register(part, table)`, `t(key, vars, part)`, `errorText(code, details)` |
 | `NS.log(name)` | named console logger; `debug` only with `localStorage['ctg.debug'] === '1'`; redacts history tokens |

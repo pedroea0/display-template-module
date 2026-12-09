@@ -59,6 +59,12 @@ component, property, event and gateway setting is described here.
 |---|---|
 | [Scripting functions](scripting.md) | `system.ctg.trendAdd`, `trendRemove`, `trendClear`, `getTrendList`: a session's trend list from Perspective scripts, WebDev and gateway scripts |
 
+### Unit conversion
+
+| Page | What is in it |
+|---|---|
+| [Unit conversion](unit-conversion.md) | `unitConversions` on both components: show tags in other units (e.g. a per-user °C / °F choice), what converts, setpoints, chart aggregations |
+
 ### Styling and themes
 
 Both components take their colours from CSS custom properties (theme tokens) and expose stable class names, so one rule

@@ -106,6 +106,6 @@ WebDev resource is reachable by anyone who can reach the gateway.
 
 ---
 
-← Previous: [Events](components/ctg-chart/events.md) · [Back to index](README.md) · Next: [Gateway settings](gateway-settings.md) →
+← Previous: [Events](components/ctg-chart/events.md) · [Back to index](README.md) · Next: [Unit conversion](unit-conversion.md) →
 
 <!-- /nav:bottom -->

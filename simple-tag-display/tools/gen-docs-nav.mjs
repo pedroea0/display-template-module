@@ -65,6 +65,7 @@ export const PAGES = [
   { file: CH + 'properties.md', crumb: 'Properties', parent: CH + 'README.md', guide: 'user' },
   { file: CH + 'events.md', crumb: 'Events', parent: CH + 'README.md', guide: 'user' },
   { file: UG + 'scripting.md', crumb: 'Scripting functions', parent: UG + 'README.md', guide: 'user' },
+  { file: UG + 'unit-conversion.md', crumb: 'Unit conversion', parent: UG + 'README.md', guide: 'user' },
   { file: UG + 'gateway-settings.md', crumb: 'Gateway settings', parent: UG + 'README.md', guide: 'user' },
   { file: UG + 'security-and-permissions.md', crumb: 'Security and permissions', parent: UG + 'README.md', guide: 'user' },
   { file: UG + 'designer.md', crumb: 'Working in the Designer', parent: UG + 'README.md', guide: 'user' },

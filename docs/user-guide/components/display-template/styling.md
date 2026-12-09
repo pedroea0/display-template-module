@@ -113,7 +113,7 @@ These class names are a public API: they stay stable across 2.x releases.
 | label | `dt-label`, `std-tag-name` |
 | value | `dt-value`, `std-tag-value`; inside it `dt-value-text`, `dt-units`, `dt-alarm-indicator`, `dt-quality-icon`, `dt-edit-icon` |
 | editors | `dt-input`, `dt-input--invalid`, `dt-select` |
-| root state modifiers | `dt--column`/`dt--row`, `dt--design`, `dt--disabled`, `dt--loading`, `dt--unconfigured`, `dt--error`, `dt--stale`, `dt--setpoint`, `dt--setpoint-denied`, `dt--editing`, `dt--writing`, `dt--write-ok`, `dt--write-failed`, `dt--low`, `dt--high`, `dt--alarm`, `dt--alarm-critical` … `dt--alarm-diagnostic`, `dt--alarm-unacked`, `dt--trending`, `dt--has-menu` |
+| root state modifiers | `dt--column`/`dt--row`, `dt--design`, `dt--disabled`, `dt--loading`, `dt--unconfigured`, `dt--error`, `dt--stale`, `dt--setpoint`, `dt--setpoint-denied`, `dt--editing`, `dt--writing`, `dt--write-ok`, `dt--write-failed`, `dt--low`, `dt--high`, `dt--alarm`, `dt--alarm-critical` … `dt--alarm-diagnostic`, `dt--alarm-unacked`, `dt--trending`, `dt--has-menu`, `dt--converted` (a [unit conversion](../../unit-conversion.md) applies) |
 | menus and dialogs (shared with the chart) | `ctg-menu`, `ctg-menu__item`, `ctg-dialog`, `ctg-dialog__title`, `ctg-btn`, `ctg-btn--primary`, `ctg-bubble` |
 
 Example: a thicker outline on every display in a High alarm.

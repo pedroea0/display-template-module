@@ -315,6 +315,6 @@ In the browser, `localStorage['ctg.debug'] = '1'` enables the module's debug con
 
 ---
 
-← Previous: [Scripting functions](scripting.md) · [Back to index](README.md) · Next: [Security and permissions](security-and-permissions.md) →
+← Previous: [Unit conversion](unit-conversion.md) · [Back to index](README.md) · Next: [Security and permissions](security-and-permissions.md) →
 
 <!-- /nav:bottom -->

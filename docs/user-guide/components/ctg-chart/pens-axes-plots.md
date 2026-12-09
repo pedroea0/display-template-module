@@ -34,7 +34,7 @@ list and are styled by `trendPens` ([where pens come from](README.md#where-pens-
 
 | Option | Props | Notes |
 |---|---|---|
-| Name, units, format | `pens[].name`, `units`, `format` | empty = the tag's name, EngUnit and FormatString |
+| Name, units, format | `pens[].name`, `units`, `format` | empty = the tag's name, EngUnit and FormatString; a matching [`unitConversions`](../../unit-conversion.md#click-to-graph-chart) entry sets the units (its `to`) |
 | On / off | `pens[].enabled`, `visible` | a disabled pen is not queried at all; a hidden pen is queried and listed (greyed) so it can be switched back on instantly |
 | Where | `pens[].axis`, `plot` | an axis name from `axes[]` (empty = automatic) and a plot index from `plots[]` |
 | How | `pens[].display.*` | type, curve, width, dash, fill, point radius, per-state styles (below) |
@@ -98,8 +98,8 @@ and pass through every sample) when the warning colour must match the data exact
 
 ## Axes and plots
 
-**Automatic axes** (pens with an empty `axis`): pens share an axis when they have the same engineering units **and**
-similar ranges; pens without units get their own axis; at most two automatic axes per side, after that pens share the
+**Automatic axes** (pens with an empty `axis`): pens share an axis when they have the same engineering units (after
+any [unit conversion](../../unit-conversion.md#click-to-graph-chart)) **and** similar ranges; pens without units get their own axis; at most two automatic axes per side, after that pens share the
 closest one. Auto ranges fit the visible data of the shown pens with a little padding and nicely rounded ends (0–100 data
 → −10…110), with hysteresis so the axis does not jitter. Hiding a pen re-fits its axis.
 

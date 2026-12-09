@@ -30,6 +30,7 @@
  *     NS.format    number patterns, value text, strict input parsing
  *     NS.quality   quality level of a pushed quality object / code / name
  *     NS.alarm     alarm priority names <-> 0..4
+ *     NS.units     display-only unit conversion entries (unitConversions prop)
  *     NS.props     reducer helpers: merge, coerce, style, colour hygiene
  *     NS.clock     one page-wide gateway clock (median of 5 offset samples)
  *   Browser runtime:
@@ -1279,6 +1280,97 @@
         var p = NS.alarm.priority(x);
         return p == null ? null : PRIORITIES[p];
       },
+    };
+
+    /* ========================================================================
+     * SECTION 6b / NS.units — display-only unit conversion (unitConversions)
+     * ----------------------------------------------------------------------
+     * Both components take a `unitConversions` prop: a list of
+     * {from, to, scale, offset, format, decimals}. An entry applies to a tag
+     * whose Engineering Units equal `from` (trimmed); the value is shown as
+     * value * scale + offset with `to` as its units. Nothing is ever written
+     * in the converted unit: the tag, the historian and every write stay in
+     * the tag's own units.
+     *
+     * normalize(raw) never throws and drops every entry it cannot trust: no
+     * `from`, a scale that is not a number > 0 (a negative scale would swap
+     * low and high limits), an offset that is not a finite number. Absent
+     * scale / offset mean 1 / 0 (a pure relabel). A dropped entry converts
+     * nothing, so a broken binding can never relabel a value without
+     * converting it. Unit names match exactly, except that the common
+     * spellings of degrees Celsius / Fahrenheit are one unit each:
+     * °C = ℃ = ºC = degC = deg C (any case), the same for F.
+     * ====================================================================== */
+    var UNIT_MAX_ENTRIES = 32;
+    var UNIT_MAX_TEXT = 64;
+    var DEGREE_RE = /^(?:°|º|deg)\s*([CF])$/i;
+    /** Comparison key of a units name: trimmed; the degree spellings collapse to "°C" / "°F". */
+    function unitKey(u) {
+      if (typeof u !== 'string') return '';
+      var s = u.trim();
+      if (s === '℃') return '°C';
+      if (s === '℉') return '°F';
+      var m = DEGREE_RE.exec(s);
+      return m ? '°' + m[1].toUpperCase() : s;
+    }
+    /** A finite number from a number or a strict numeric string; `dflt` when absent; NaN when present but unusable. */
+    function convNumber(x, dflt) {
+      if (x === undefined || x === null || x === '') return dflt;
+      if (typeof x === 'number') return isFinite(x) ? x : NaN;
+      if (typeof x === 'string' && NUMERIC_RE.test(x.trim())) return Number(x.trim());
+      return NaN;
+    }
+    /** One trusted entry {from, to, scale, offset, format, decimals}, or null. */
+    function unitEntry(raw) {
+      if (!isPlainObject(raw)) return null;
+      var from = typeof raw.from === 'string' ? raw.from.trim() : '';
+      if (!from || from.length > UNIT_MAX_TEXT) return null;
+      var to = typeof raw.to === 'string' ? raw.to.trim().slice(0, UNIT_MAX_TEXT) : '';
+      var scale = convNumber(raw.scale, 1);
+      var offset = convNumber(raw.offset, 0);
+      if (!(scale > 0) || !isFinite(scale) || !isFinite(offset)) return null;
+      var format = typeof raw.format === 'string' ? raw.format.trim().slice(0, 64) : '';
+      var dec = convNumber(raw.decimals, null);
+      var decimals = dec != null && dec === Math.trunc(dec) && dec >= 0 && dec <= 15 ? dec : null;
+      return { from: from, to: to, scale: scale, offset: offset, format: format, decimals: decimals };
+    }
+    NS.units = {
+      key: unitKey,
+      /** The trusted entries of a raw unitConversions value (array; anything else is []). */
+      normalize: function (raw) {
+        if (!Array.isArray(raw)) return [];
+        var out = [];
+        for (var i = 0; i < raw.length && out.length < UNIT_MAX_ENTRIES; i++) {
+          var e = unitEntry(raw[i]);
+          if (e) out.push(e);
+        }
+        return out;
+      },
+      /** The first entry of `list` (normalized) whose `from` is the units `engUnit`, else null. */
+      find: function (list, engUnit) {
+        var k = unitKey(engUnit);
+        if (!k || !Array.isArray(list)) return null;
+        for (var i = 0; i < list.length; i++) if (list[i] && unitKey(list[i].from) === k) return list[i];
+        return null;
+      },
+      /** Tag units -> display units (x * scale + offset). Non-numbers pass through. */
+      apply: function (e, x) { return e && typeof x === 'number' && isFinite(x) ? x * e.scale + e.offset : x; },
+      /** Display units -> tag units. */
+      invert: function (e, y) { return e && typeof y === 'number' && isFinite(y) ? (y - e.offset) / e.scale : y; },
+      /**
+       * The number pattern an entry asks for, built over `base` (the pattern otherwise used): its decimals as a
+       * fixed pattern (grouping kept from its format or base), else its format; '' when it has no preference.
+       */
+      pattern: function (e, base) {
+        if (!e) return '';
+        if (e.decimals != null) {
+          var src = e.format || base || DEFAULT_NUMBER_PATTERN;
+          return buildFixedPattern(e.decimals, patternToIntl(src).options.useGrouping);
+        }
+        return e.format || '';
+      },
+      /** True when two normalized lists convert the same way (cheap; lists are short). */
+      same: function (a, b) { return JSON.stringify(a || []) === JSON.stringify(b || []); },
     };
 
     /* ========================================================================

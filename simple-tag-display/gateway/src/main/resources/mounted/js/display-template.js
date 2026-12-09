@@ -168,6 +168,8 @@
       'menu.cannotWriteType': 'Cannot write {type} values',
       'menu.notWritable': 'Not writable',
       'guard.writeDenied': "This tag's write permissions do not include you.",
+      'guard.unitConverted': 'This value is shown converted to {to}. It can only be set while it is shown in the tag\u2019s own units ({from}).',
+      'guard.unitConvertedNoLabel': 'This value is shown converted. It can only be set while it is shown in the tag\u2019s own units ({from}).',
       // bubbles
       'bubble.copied': 'Copied',
       'bubble.copyFailed': 'Could not copy to the clipboard',
@@ -229,6 +231,7 @@
       'cfg.unitTooLong': 'At most 64 characters',
       'cfg.unitControl': 'Remove control characters',
       'cfg.udtHint': 'If this tag is part of a UDT, edit the UDT definition instead.',
+      'cfg.converted': 'Units and limits here are the tag\u2019s own ({from}), not the converted units this display shows.',
       // change history dialog
       'hist.title': 'Change history \u2014 {label}',
       'hist.time': 'Time',
@@ -313,6 +316,8 @@
       value: { visible: true, format: '', decimals: null, dateFormat: 'YYYY-MM-DD HH:mm:ss', nullText: '\u2014',
         loadingText: '\u2026', maxArrayItems: 10, style: STYLE0() },
       units: { visible: true, text: '', placement: 'value', style: STYLE0() },
+      // display-only unit conversions keyed by the tag's EngUnit (NS.units; normalized by the reducer)
+      unitConversions: [],
       states: { boolean: { trueText: '', falseText: '' }, options: [], useSetpointOptions: true, unmatchedText: '' },
       quality: { indicator: 'icon', markUncertain: true, hideValueOnBad: false, badText: '' },
       bounds: { enabled: false, low: null, high: null, useAlarmLimits: true, lowAlarmName: '', highAlarmName: '',
@@ -554,6 +559,18 @@
           cfg[k] = out;
           changed = true;
         });
+        // unitConversions: an array of entries, normalized by NS.units (an entry it cannot trust is dropped, so a
+        // broken binding never relabels a value without converting it)
+        var rawConv = readRaw(tree, 'unitConversions');
+        var jc;
+        try { jc = JSON.stringify(rawConv === undefined ? null : rawConv); } catch (e) { jc = String(Math.random()); }
+        var mc = memo.unitConversions;
+        if (mc && mc.json === jc) cfg.unitConversions = mc.out;
+        else {
+          cfg.unitConversions = NS.units.normalize(rawConv);
+          memo.unitConversions = { json: jc, out: cfg.unitConversions };
+          changed = true;
+        }
         // v1 signature (clean break: detected, never read)
         var v1 = [];
         V1_KEYS.forEach(function (k) { if (readRaw(tree, k) !== undefined) v1.push(k); });
@@ -641,6 +658,22 @@
     function fmtNum(n, cfg, snap, env) {
       return NS.format.number(n, valuePattern(cfg, snap), env && env.locale);
     }
+    /**
+     * The unitConversions entry for this display's tag: the first whose `from` is the tag's EngUnit, else null.
+     * Display only: the value, its units, the bounds and the threshold comparisons follow it; writes, the
+     * setpoint limits and Tag Configuration stay in the tag's own units (writeGuard refuses numeric entry while
+     * an entry applies, so a number typed in the converted unit can never reach the tag).
+     */
+    function unitConversion(cfg, snap) {
+      var list = cfg && cfg.unitConversions;
+      if (!list || !list.length || !snap || !snap.meta) return null;
+      return NS.units.find(list, snap.meta.engUnit);
+    }
+    /** Number pattern while `conv` applies: the entry's decimals / format, else the usual valuePattern. */
+    function convertedPattern(cfg, snap, conv) {
+      var base = valuePattern(cfg, snap);
+      return NS.units.pattern(conv, base) || base;
+    }
     /** Fraction digits needed to write x exactly (exponent forms included: 1e-7 -> 7, 2.5e-7 -> 8). */
     function decimalsOf(x) {
       if (typeof x !== 'number' || !isFinite(x)) return 0;
@@ -691,8 +724,11 @@
     /**
      * Bounds: each side = override → setpoint of the named tag alarm → EngLow/High.
      * Returns {state:'low'|'high'|null, low, high}; null when bounds are off or the value is not a number.
+     * conv (optional): the unit conversion of the shown value. valueRes.numeric is then already converted, and
+     * every limit (all of them are in the tag's units) is converted the same way, so the comparison happens in the
+     * displayed unit (and compareDisplayed rounds the number as it is shown). low / high come back converted.
      */
-    function evalBounds(cfg, snap, valueRes, pattern) {
+    function evalBounds(cfg, snap, valueRes, pattern, conv) {
       var b = cfg.bounds;
       if (!b.enabled || !snap || !valueRes || valueRes.kind !== 'number') return null;
       var x = finite(valueRes.numeric);
@@ -700,11 +736,15 @@
       if (b.compareDisplayed && pattern) x = displayedNumber(x, pattern);
       var lim = snap.alarms && snap.alarms.limits ? snap.alarms.limits : {};
       var meta = snap.meta || {};
-      function side(override, name, alarmLimit, eng) {
+      function pick(override, name, alarmLimit, eng) {
         if (finite(override) != null) return override;
         if (b.useAlarmLimits && name && alarmLimit && finite(alarmLimit.value) != null) return alarmLimit.value;
         if (b.useEngLimits && finite(eng) != null) return eng;
         return null;
+      }
+      function side(override, name, alarmLimit, eng) {
+        var v = pick(override, name, alarmLimit, eng);
+        return v != null && conv ? NS.units.apply(conv, v) : v;
       }
       var low = side(b.low, b.lowAlarmName, lim.low, meta.engLow);
       var high = side(b.high, b.highAlarmName, lim.high, meta.engHigh);
@@ -719,8 +759,10 @@
      * Alarm colour: live priority when the gateway subscribed the tag's
      * alarm state (alarms.live), else the manual thresholds; filtered by minPriority.
      * Returns {priority 0..4, name, key, unacked, source:'live'|'thresholds'} or null.
+     * conv (optional): the unit conversion of the shown value (valueRes.numeric already converted); the
+     * thresholds are in the tag's units and are converted before the comparison.
      */
-    function evalAlarm(cfg, snap, valueRes) {
+    function evalAlarm(cfg, snap, valueRes, conv) {
       var a = cfg.alarms;
       if (a.colorMode === 'off' || !snap) return null;
       var al = snap.alarms;
@@ -759,11 +801,13 @@
           ? finite(valueRes.numeric) : null;
         if (x != null) {
           var best = null;
+          var cv = function (n) { return n != null && conv ? NS.units.apply(conv, n) : n; };
           a.thresholds.forEach(function (th) {
             var tp = NS.alarm.priority(th.priority);
             if (tp == null) return;
-            var hit = (th.above != null && (th.inclusive ? x >= th.above : x > th.above)) ||
-              (th.below != null && (th.inclusive ? x <= th.below : x < th.below));
+            var above = cv(th.above), below = cv(th.below);
+            var hit = (above != null && (th.inclusive ? x >= above : x > above)) ||
+              (below != null && (th.inclusive ? x <= below : x < below));
             if (hit && (best == null || tp > best)) best = tp;   // ties: the first one wins
           });
           if (best != null) res = { priority: best, unacked: false, source: 'thresholds' };
@@ -819,6 +863,9 @@
       else if (state === 'NOT_FOUND') code = 'TAG_NOT_FOUND';
       else if (state === 'ACCESS_DENIED') code = 'ACCESS_DENIED';
       else if (kind === 'unsupported') code = 'UNSUPPORTED_TYPE';
+      // a number shown converted (unitConversions) is never entered here: the operator would type the shown unit
+      // and the tag would store it as its own. Option lists, Booleans and strings carry no unit and stay writable.
+      else if ((kind === 'int' || kind === 'float') && unitConversion(cfg, snap)) code = 'UNIT_CONVERTED';
       else if (!caps) code = 'LOADING';
       else if (!caps.allowed) code = caps.reason || 'LOADING';
       else if ((q === 'bad' || q === 'error') && !sp.allowOnBadQuality) code = 'BAD_QUALITY';
@@ -849,6 +896,10 @@
       else if (code === 'WRITE_DENIED') g.text = t('guard.writeDenied');
       else if (code === 'VALUE_TRUNCATED') g.text = t('sp.truncated', { max: snap && snap.value && typeof snap.value.v === 'string' ? snap.value.v.length : 4096 });
       else if (code === 'VALUE_MULTILINE') g.text = t('sp.multiline');
+      else if (code === 'UNIT_CONVERTED') {
+        var uc = unitConversion(cfg, snap);
+        g.text = t(uc.to ? 'guard.unitConverted' : 'guard.unitConvertedNoLabel', { to: uc.to, from: uc.from });
+      }
       else if (code && caps && !caps.allowed && code === caps.reason) g.text = errText(capErr(caps));   // names a gateway setting
       else if (code) g.text = errText({ code: code });
       return g;
@@ -1137,7 +1188,7 @@
         state: state, stale: stale, staleReason: d ? d.staleReason || null : null, staleText: stale ? staleText(d.staleReason) : '',
         tagPath: (snap && snap.tagPath) || cfg.tagPathTrimmed,
         tagName: (snap && snap.tagName) || NS.util.shortTagName(cfg.tagPathTrimmed),
-        qLevel: 'good', qName: '', qualityMark: null, kind: 'loading', numeric: null, bounds: null, alarm: null,
+        qLevel: 'good', qName: '', qualityMark: null, kind: 'loading', numeric: null, bounds: null, alarm: null, conversion: null,
         rootClasses: [], valueTitle: '', labelTitle: '', valueText: '', unitsText: '', unitsPlacement: cfg.units.placement,
         stateStyle: null,
       };
@@ -1148,7 +1199,8 @@
       if (e.designMode) classes.push('dt--design');
       if (!cfg.enabled) classes.push('dt--disabled');
 
-      var pattern = valuePattern(cfg, snap);
+      var conv = unitConversion(cfg, snap);
+      var pattern = conv ? convertedPattern(cfg, snap, conv) : valuePattern(cfg, snap);
       if ((state === 'CONNECTING' || state === 'LOADING') && e.designMode && cfg.tagPathTrimmed) {
         // design mode shows a representative value until the gateway's first one arrives, so the
         // configured format, colours and font sizes can be judged at once (never at runtime / in preview mode)
@@ -1169,6 +1221,15 @@
         classes.push('dt--error');
       } else {
         var res = NS.format.value(snap.value, formatOpts(cfg, snap, e));
+        // unitConversions: only a plain number is converted (states, Booleans, strings, arrays and non-finite
+        // values have no unit); the converted number is formatted with the entry's pattern
+        var vconv = conv && res.kind === 'number' && finite(res.numeric) != null ? conv : null;
+        if (vconv) {
+          var y = NS.units.apply(vconv, res.numeric);
+          res = { text: NS.format.number(y, pattern, e.locale), kind: 'number', numeric: y, state: null, approximate: res.approximate };
+          vm.conversion = { from: vconv.from, to: vconv.to };
+          classes.push('dt--converted');
+        }
         vm.kind = res.kind;
         vm.numeric = res.numeric;
         vm.valueText = res.text;
@@ -1191,12 +1252,13 @@
           vm.kind = 'hidden';
         }
         if (snap.value && snap.value.truncated) vm.valueTitle = res.text;
-        if (vm.kind === 'number' && cfg.units.visible) vm.unitsText = unitsText(cfg, snap);
+        // while a conversion applies its `to` is the units (units.text names the tag's own units, so it would be wrong)
+        if (vm.kind === 'number' && cfg.units.visible) vm.unitsText = vconv ? vconv.to : unitsText(cfg, snap);
         // a value hidden by quality.hideValueOnBad is untrusted, so nothing is derived from it either —
         // no bounds glyph/colour and no threshold alarm colour (the live alarm state from the gateway still shows).
         var hidden = vm.kind === 'hidden';
-        vm.bounds = hidden ? null : evalBounds(cfg, snap, res, pattern);
-        vm.alarm = evalAlarm(cfg, snap, hidden ? null : res);
+        vm.bounds = hidden ? null : evalBounds(cfg, snap, res, pattern, vconv);
+        vm.alarm = evalAlarm(cfg, snap, hidden ? null : res, vconv);
       }
       if (vm.bounds && vm.bounds.state) {
         classes.push('dt--' + vm.bounds.state, 'dt--bounds-' + (cfg.bounds.appearance === 'background' ? 'bg' : cfg.bounds.appearance));
@@ -2223,6 +2285,7 @@
           }));
         }
         var st = s.status || (blocked ? { tone: 'error', text: blocked } : show && v.error ? { tone: v.nothing ? 'busy' : 'error', text: v.error } : null);
+        var conv = unitConversion(p.cfg, p.d && p.d.snap);
         // "nothing changed" keeps Apply clickable: pressing it explains instead of silently doing nothing
         var canApply = (v.ok || v.nothing) && !blocked && !s.busy;
         return h(NS.ui.Dialog, {
@@ -2236,6 +2299,9 @@
         },
         h('div', { className: 'dt-dlg__path' }, p.target.tagPath),
         h('div', { className: 'dt-dlg__notice', role: 'note' }, t('cfg.notice')),
+        // unitConversions: the fields edit the tag itself, in its own units; say so while the display shows others
+        conv ? h('div', { className: 'dt-dlg__notice dt-dlg__notice--units', role: 'note', 'data-dt-converted': '1' },
+          t('cfg.converted', { from: conv.from })) : null,
         field('unit', 'cfg.engUnit', 'text'),
         field('low', 'cfg.engLow', 'text'),
         field('high', 'cfg.engHigh', 'text'),
@@ -3553,6 +3619,9 @@
       dataState: dataState,
       formatOpts: formatOpts,
       valuePattern: valuePattern,
+      unitConversion: unitConversion,
+      convertedPattern: convertedPattern,
+      ConfigDialog: DtConfigDialog,
       displayedNumber: displayedNumber,
       displayTolerance: displayTolerance,
       evalBounds: evalBounds,

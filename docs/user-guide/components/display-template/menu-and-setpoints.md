@@ -72,6 +72,8 @@ These apply to `direct` and `protected` mode:
   stops at the nearest whole number inside fractional limits).
 - A String longer than 4096 characters cannot be edited here (only its first 4096 characters reach the browser), nor can
   a String that contains line breaks (the single-line editors would drop them).
+- A number shown converted by [`unitConversions`](../../unit-conversion.md#display-template) cannot be typed in: the
+  limits, the step guard and the write are in the tag's own units. Boolean, option-list and String writes still work.
 
 ## Confirmation, step guard and read-back
 

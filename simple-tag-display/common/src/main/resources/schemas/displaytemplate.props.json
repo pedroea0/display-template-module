@@ -171,6 +171,63 @@
         }
       }
     },
+    "unitConversions": {
+      "type": "array",
+      "default": [],
+      "description": "Display-only unit conversions, e.g. [{\"from\": \"°C\", \"to\": \"°F\", \"scale\": 1.8, \"offset\": 32}]. The first entry whose 'from' matches the tag's Engineering Units applies: the value, the units label, bounds.low / high and the alarm thresholds are shown as value * scale + offset. Writes, the history and Tag Configuration stay in the tag's own units, so typed numeric setpoint entry is off while a conversion applies. Not a security setting: may be bound to anything, e.g. a session property holding the user's unit choice. Empty = no conversion.",
+      "items": {
+        "type": "object",
+        "required": [
+          "from"
+        ],
+        "additionalProperties": false,
+        "default": {
+          "from": "",
+          "to": "",
+          "scale": 1,
+          "offset": 0,
+          "format": "",
+          "decimals": null
+        },
+        "properties": {
+          "from": {
+            "type": "string",
+            "default": "",
+            "description": "The tag Engineering Units this entry applies to, compared after trimming. The degree spellings °C, ℃, ºC and degC count as one unit (the same for F). Required: an entry without it is ignored."
+          },
+          "to": {
+            "type": "string",
+            "default": "",
+            "description": "Units label for converted values. It replaces units.text. Empty = no label."
+          },
+          "scale": {
+            "type": "number",
+            "default": 1,
+            "description": "Multiplier: shown = value * scale + offset. Must be a number greater than 0; an entry with any other scale is ignored (it converts nothing)."
+          },
+          "offset": {
+            "type": "number",
+            "default": 0,
+            "description": "Added after scaling. Must be a finite number; an entry with any other offset is ignored."
+          },
+          "format": {
+            "type": "string",
+            "default": "",
+            "description": "Number pattern for converted values, e.g. '#,##0.0'. Empty = the pattern used without a conversion."
+          },
+          "decimals": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "default": null,
+            "minimum": 0,
+            "maximum": 15,
+            "description": "Fixed decimals for converted values (overrides format). Empty = not fixed."
+          }
+        }
+      }
+    },
     "states": {
       "type": "object",
       "additionalProperties": false,
