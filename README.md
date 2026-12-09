@@ -1,6 +1,6 @@
 # Display Template & Click To Graph Chart (Ignition 8.3 Perspective module)
 
-Version **2.0.0**. Two Perspective components for operator screens:
+Version **2.1.0**. Two Perspective components for operator screens:
 
 - **Display Template** shows one tag: name, live value with the tag's own number format, units, quality, alarm state
   and limit markers. It can be a setpoint (popup, direct or protected entry; Boolean, option-list and string writes;
@@ -10,6 +10,9 @@ Version **2.0.0**. Two Perspective components for operator screens:
   trended with **Trend Tag**, multiple Y axes, stacked plots, X-Trace, pan, zoom, range brush with statistics, a pen
   table, a settings panel, a tag browser, CSV/PNG export and optional historian annotations. It refreshes
   incrementally and loads long ranges in chunks.
+
+Scripts can fill the same trend list: `system.ctg.trendAdd`, `trendRemove`, `trendClear` and `getTrendList` work on a
+session's list from Perspective scripts, WebDev and gateway scripts ([Scripting functions](docs/user-guide/scripting.md)).
 
 Both components talk to the gateway over Perspective's own component channel and run every action **as the logged-in
 Perspective user**. Nothing in the browser can lower a security setting.
@@ -35,7 +38,7 @@ Component reference (every property, event and behaviour):
 | **Display Template** | [Overview](docs/user-guide/components/display-template/README.md) | [Properties](docs/user-guide/components/display-template/properties.md) | [Events](docs/user-guide/components/display-template/events.md) | [Menu and setpoints](docs/user-guide/components/display-template/menu-and-setpoints.md), [Styling](docs/user-guide/components/display-template/styling.md), [Recipes](docs/user-guide/components/display-template/recipes.md) |
 | **Click To Graph Chart** | [Overview](docs/user-guide/components/ctg-chart/README.md) | [Properties](docs/user-guide/components/ctg-chart/properties.md) | [Events](docs/user-guide/components/ctg-chart/events.md) | [Interaction](docs/user-guide/components/ctg-chart/interaction.md), [Pens, axes and plots](docs/user-guide/components/ctg-chart/pens-axes-plots.md), [Panels and tools](docs/user-guide/components/ctg-chart/panels-and-tools.md), [Recipes](docs/user-guide/components/ctg-chart/recipes.md) |
 
-Gateway and operations: [Gateway settings](docs/user-guide/gateway-settings.md) (every `-Dctg.*` setting) ·
+Gateway and operations: [Scripting functions](docs/user-guide/scripting.md) · [Gateway settings](docs/user-guide/gateway-settings.md) (every `-Dctg.*` setting) ·
 [Security and permissions](docs/user-guide/security-and-permissions.md) ·
 [Working in the Designer](docs/user-guide/designer.md) · [Operator guide](docs/user-guide/operator-guide.md) ·
 [Upgrading from 1.x](docs/user-guide/upgrading-from-v1.md) · [Troubleshooting](docs/user-guide/troubleshooting.md) ·

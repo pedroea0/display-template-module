@@ -42,7 +42,7 @@ the repository can sign with it, so it proves nothing about who built a module. 
 WARNING: signing with the public DEV certificate (not for production). Set CTG_KEYSTORE_PASSWORD (and CTG_KEYSTORE, CTG_CERT_CHAIN, CTG_KEY_ALIAS) to sign with your own certificate.
 ```
 
-The development certificate is valid until **2027-01-07**. After that date, generate a new one with the commands below
+The development certificate is valid until **2031-12-07** (renewed in 2.1.0; 2.0.0 shipped with one that expires 2027-01-07). After that date, generate a new one with the commands below
 (alias `simpletagdisplay`) or sign with your own.
 
 ## Signing with your own keystore

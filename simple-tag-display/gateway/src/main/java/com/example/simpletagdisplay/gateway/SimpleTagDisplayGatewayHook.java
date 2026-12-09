@@ -11,7 +11,9 @@ import com.example.simpletagdisplay.common.SimpleTagDisplayModule;
 import com.example.simpletagdisplay.gateway.delegate.CtgChartDelegate;
 import com.example.simpletagdisplay.gateway.delegate.DisplayTemplateDelegate;
 import com.example.simpletagdisplay.gateway.history.HistoryRoute;
+import com.example.simpletagdisplay.gateway.script.CtgScripting;
 import com.inductiveautomation.ignition.common.licensing.LicenseState;
+import com.inductiveautomation.ignition.common.script.ScriptManager;
 import com.inductiveautomation.ignition.common.util.LoggerEx;
 import com.inductiveautomation.ignition.gateway.dataroutes.RouteGroup;
 import com.inductiveautomation.ignition.gateway.model.AbstractGatewayModuleHook;
@@ -43,6 +45,10 @@ import jakarta.servlet.http.HttpServletResponse;
  * (unsubscribes tags, unregisters listeners, revokes tokens), stops the executors and clears every store. A module
  * restart without a gateway restart therefore leaves nothing behind.
  *
+ * <h2>Scripting</h2>
+ * {@link #initializeScriptManager} adds {@code system.ctg} (the session trend list, see {@link CtgScripting}) to every
+ * gateway script manager. It can run before {@link #startup}, so the functions look the services up per call.
+ *
  * <h2>Routes</h2>
  * v2 removes every v1 REST route (among them the unauthenticated, CSRF-able GET {@code /writeTag}). The
  * only route is the hardened {@code POST /data/simpletagdisplay/v2/history} ({@link HistoryRoute}); it may be
@@ -71,6 +77,13 @@ public class SimpleTagDisplayGatewayHook extends AbstractGatewayModuleHook {
     @Override
     public void setup(GatewayContext context) {
         this.gatewayContext = context;
+        CtgScripting.addDocBundle();
+    }
+
+    /** {@code system.ctg} in gateway scope (Perspective scripts, WebDev, gateway and tag events). */
+    @Override
+    public void initializeScriptManager(ScriptManager manager) {
+        CtgScripting.register(manager);
     }
 
     @Override

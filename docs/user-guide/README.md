@@ -53,6 +53,12 @@ component, property, event and gateway setting is described here.
 | [Properties](components/ctg-chart/properties.md) | every property, grouped, with type, default, valid values and examples |
 | [Events](components/ctg-chart/events.md) | `onPensChange`, `onRangeChange`, `onXTraceChange`, `onBrushChange`: when they fire, payloads, scripts |
 
+### Scripting
+
+| Page | What is in it |
+|---|---|
+| [Scripting functions](scripting.md) | `system.ctg.trendAdd`, `trendRemove`, `trendClear`, `getTrendList`: a session's trend list from Perspective scripts, WebDev and gateway scripts |
+
 ### Styling and themes
 
 Both components take their colours from CSS custom properties (theme tokens) and expose stable class names, so one rule

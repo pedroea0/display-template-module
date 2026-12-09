@@ -105,6 +105,20 @@ public final class PerspectiveInternals {
     }
 
     /**
+     * The Perspective session whose script runs on this thread (component, view, session and message-handler
+     * scripts), the same thread-local Perspective's own {@code system.perspective.*} functions fall back to when no
+     * {@code sessionId} is given. Empty on any other thread (WebDev, gateway events, tag events, async threads).
+     */
+    public static Optional<InternalSession> currentSession() {
+        try {
+            return Optional.ofNullable(InternalSession.SESSION.get());
+        } catch (Throwable t) {
+            warnOnce("currentSession", t);
+            return Optional.empty();
+        }
+    }
+
+    /**
      * Whether Perspective's session monitor still has session {@code id} (used by the session sweep): {@code
      * Optional.of(true/false)}, or empty when the lookup itself failed (no context, internal API changed) — the
      * caller then falls back to its own liveness rule.

@@ -150,6 +150,6 @@ def runAction(self, event):
 
 ---
 
-← Previous: [Properties](properties.md) · ↑ Up: [Click To Graph Chart](README.md) · [Back to index](../../README.md) · Next: [Gateway settings](../../gateway-settings.md) →
+← Previous: [Properties](properties.md) · ↑ Up: [Click To Graph Chart](README.md) · [Back to index](../../README.md) · Next: [Scripting functions](../../scripting.md) →
 
 <!-- /nav:bottom -->

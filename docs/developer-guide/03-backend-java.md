@@ -34,7 +34,7 @@ with a Javadoc that explains its job, its threads and the design decisions behin
 | `designer` | `SimpleTagDisplayDesignerHook`, `DisplayTemplateIcon`, `CtgChartIcon` | Designer palette registration; icons drawn in Java2D |
 | `gateway` | `SimpleTagDisplayGatewayHook`, `GatewayServices`, `ModuleSettings` | lifecycle, the service container, settings |
 | `gateway.delegate` | `CtgDelegateBase`, `DisplayTemplateDelegate`, `CtgChartDelegate`, `HandlerRegistry`, `CallContext`, `PropsSnapshot`, `IdempotencyMap` | the component channel |
-| `gateway.ops` | `DisplayOps`, `DisplayGates`, `ChartOps`, `ChartMetaCache`, `DesignPens`, `AnnotationOps`, `SettingsFanOut` | the work behind each message, kept free of Perspective types where possible so JUnit can test it |
+| `gateway.ops` | `DisplayOps`, `DisplayGates`, `ChartOps`, `ChartMetaCache`, `DesignPens`, `AnnotationOps`, `SettingsFanOut`, `TrendScriptOps` | the work behind each message, kept free of Perspective types where possible so JUnit can test it |
 | `gateway.security` | `UserContext`, `AccessRule`, `TrustedProps`, `BindingLint`, `SecurityKeys`, `FloorPolicy`, `ReadScope`, `LiveSessions` | see [Security and permissions](../user-guide/security-and-permissions.md) |
 | `gateway.tags` | `TagPaths`, `TagSubscriber`, `TagMetaReader`, `ValueCodec`, `WriteCoercer`, `TagConfigEditor`, `HistoryAvailability` | tag paths, subscriptions, metadata, value encoding, write coercion, config edits |
 | `gateway.history` | `HistoryRoute`, `HistoryService`, `HistoryRequest`, `HistoryResult`, `FairHistoryExecutor`, `HistoryRateLimiter`, `PointBudget`, `PointEstimator`, `ResponseBudget`, `HistoryChunkCache`, `AnchorCache`, `BucketLadder`, `ReadPermissionCache`, `HistoryTokenStore`, `BoundedJson`, `HistoryJsonWriter`, `PenSeriesWriter`, `JsonBytes` | the history route |
@@ -42,6 +42,7 @@ with a Javadoc that explains its job, its threads and the design decisions behin
 | `gateway.audit` | `CtgAudit`, `AuditQueryService` | audit records and the change-history query |
 | `gateway.browse` | `TagBrowseService`, `TagSearch`, `TagSearchAdmission` | chart tag browser; recursive search ("Search all folders": bounded walk of ordinary browses with the user's context, read-scope region, permission pass, per-session and gateway-wide admission) |
 | `gateway.annotations` | `AnnotationService` | historian annotations |
+| `gateway.script` | `CtgScriptModule` (+ `CtgScript.properties`), `CtgScripting` (registration, kept apart so `dir(system.ctg)` shows only the functions) | `system.ctg` for gateway-scope scripts: resolves the session (argument or the running Perspective script's), then calls `TrendScriptOps`; see [Scripting functions](../user-guide/scripting.md) |
 | `gateway.perspective` | `PerspectiveInternals` | the only place that touches Perspective internals; every method has a safe fallback |
 | `gateway.util` | `Json`, `RateLimitedLog`, `TokenBucket`, `NamedThreadFactory` | helpers |
 
@@ -57,6 +58,11 @@ with a Javadoc that explains its job, its threads and the design decisions behin
 4. Mounts `POST /v2/history` and the static resources (`mounted/` → `/res/simpletagdisplay/`), with cache headers per
    file (`onMountedResourceRequest`).
 5. Logs `Display Template / CTG <resourceVersion> started (protocol 2)` and `Display Template / CTG build id <id>`.
+
+Before `startup()`, `setup()` registers the `CtgScript` resource bundle (the function docs) and
+`initializeScriptManager()` adds `system.ctg` to every gateway script manager. Script managers can outlive a module
+restart, so `CtgScriptModule` looks `GatewayServices.current()` up on every call and answers `MODULE_STOPPING` while it
+is null.
 
 `shutdown()` undoes this in reverse, each step in its own try/catch: factories and components are unregistered,
 `GatewayServices.close()` marks the module closed (delegates answer `MODULE_STOPPING`), force-stops every live delegate

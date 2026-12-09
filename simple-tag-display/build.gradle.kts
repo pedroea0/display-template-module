@@ -22,7 +22,7 @@ allprojects {
     // Module version. The browser-resource cache buster is a content hash
     // (common/build.gradle.kts), so frontend changes do not need a manual
     // version bump.
-    version = "2.0.0"
+    version = "2.1.0"
 }
 
 ignitionModule {

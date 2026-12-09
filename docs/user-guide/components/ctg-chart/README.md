@@ -77,7 +77,8 @@ A simplified sketch of the parts and the props that control them:
 4. **Remove from Trend** on the display, or the trash icon in the chart's pen table, takes it off again.
 
 The operator can also add tags from the chart itself with the **tag browser** (≡), see
-[Panels and tools](panels-and-tools.md#tag-browser).
+[Panels and tools](panels-and-tools.md#tag-browser). Scripts add to the same list with `system.ctg.trendAdd`, see
+[Scripting functions](../../scripting.md).
 
 ## Where pens come from
 

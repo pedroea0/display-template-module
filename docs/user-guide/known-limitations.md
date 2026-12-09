@@ -6,7 +6,7 @@
 
 # Known limitations
 
-What version 2.0.0 does not do, what has not been tested, and the deliberate behaviours that may surprise you. Each
+What version 2.1 does not do, what has not been tested, and the deliberate behaviours that may surprise you. Each
 entry says what the limitation is, what it means for your project, and what you can do about it. Read this page before
 you put the module on a production gateway.
 
@@ -57,7 +57,7 @@ you put the module on a production gateway.
 
 | Limitation | Impact | What to do |
 |---|---|---|
-| **No scripting functions.** The chart has no `system.*`-style scripting functions. | A script cannot, for example, add a pen or start an export with a function call. | Drive the chart through its props (`pens`, `timeRange`, ...), and react to its [events](components/ctg-chart/events.md) and [outputs](components/ctg-chart/README.md#outputs-for-bindings-and-scripts). |
+| **Scripting covers the trend list only.** `system.ctg` adds, removes and lists a session's trend list ([Scripting functions](scripting.md)), in gateway scope only. There are no functions for a chart's own pens, its time range or its export. | A script cannot, for example, start an export or change one chart's range with a function call, and Vision or the Designer's Script Console cannot call `system.ctg`. | Drive the chart through its props (`pens`, `timeRange`, ...), and react to its [events](components/ctg-chart/events.md) and [outputs](components/ctg-chart/README.md#outputs-for-bindings-and-scripts). |
 | **Trend lists are not persisted.** The session trend list (tags added with **Trend Tag** or the tag browser) is held in gateway memory per Perspective session and `trendGroup`. | The list is cleared when the session ends, when the user logs out or changes, and when the gateway restarts. | Put pens that must always be shown in the chart's `pens` prop. See [Where pens come from](components/ctg-chart/README.md#where-pens-come-from). |
 | **Trend pen defaults win over some overrides.** While `trendPens.defaults.axis`, `.plot` or `.display` is set, a trend pen cannot be put back on the automatic axis, the first plot or the built-in line style. | The Settings pen editor greys those choices out and says why. | Change `trendPens.defaults` instead. |
 | **Aggregation buckets are aligned to UTC.** The bucket grid is anchored at the UTC epoch, not at the chart's time zone. | 1-day buckets start at 00:00 UTC, not at local midnight, so per-day aggregates (`DurationOn`, `CountOn`) outside UTC split each local day across two buckets. | Use raw data or shorter buckets for per-local-day figures, or compute them in a report or script. See [History queries](components/ctg-chart/pens-axes-plots.md#history-queries-aggregation-caps-and-chunked-loading). |
@@ -94,7 +94,7 @@ These follow from the platform or are deliberate choices. The complete list, wit
 
 | Limitation | Impact | What to do |
 |---|---|---|
-| **The release is signed with the development certificate.** The published `.modl` is signed with the repository's public, self-signed development certificate, which expires on **2027-01-07**. | Anyone with the repository can sign with this key, so the signature does not prove who built the module. It is fine for test gateways, not for production. | Sign production builds with your own certificate. See [The development certificate](../developer-guide/07-signing.md#the-development-certificate). |
+| **The release is signed with the development certificate.** The published `.modl` is signed with the repository's public, self-signed development certificate, which expires on **2031-12-07** (2.0.0: 2027-01-07). | Anyone with the repository can sign with this key, so the signature does not prove who built the module. It is fine for test gateways, not for production. | Sign production builds with your own certificate. See [The development certificate](../developer-guide/07-signing.md#the-development-certificate). |
 | **The purchased-certificate steps have not been tried.** The documented steps for a code-signing certificate from a public certificate authority (hardware token, PKCS#11) have not yet been tried with a real certificate. | The steps may need small adjustments for your certificate authority. | Follow [Signing with a purchased certificate](../developer-guide/07-signing.md#signing-with-a-purchased-certificate) and check the result on a test gateway. |
 
 ## Reporting a limitation
