@@ -300,3 +300,51 @@ test("alarms basis 'active': colour by the active alarm, no blink guessed from t
   const d = NS.dt.resolve(cfgOf(NS, {}), D(snapTemp({ alarms: both })), ENV);
   assert.equal(d.alarm.unacked, true);
 });
+
+// ---- unitConversions while an inline editor is open -----------------------------------------------------------------
+// snapTemp is in degF; the display switches to °C.
+const F2C = { from: '°F', to: '°C', scale: 5 / 9, offset: -160 / 9 };
+
+test('inline numeric editor: a unit conversion that starts while it is open closes it, with the reason (was: kept, mixed units)', () => {
+  const { NS } = load();
+  const sp = { setpoint: { enabled: true, mode: 'protected', confirm: 'never' } };
+  const cfg0 = cfgOf(NS, sp);
+  const cfg1 = cfgOf(NS, Object.assign({ unitConversions: [F2C] }, sp));
+  const live = (v, seq) => D(snapTemp({ value: { v, t: 1, type: 'Float8', q: GOOD } }), { valueSeq: seq });
+  const { c, calls } = fakeComponent(NS, { props: { props: cfg0, delegate: live(72.25, 1), eventsEnabled: true }, _bindRoot() {}, _warnV1() {} });
+  c.state.edit = edit({ text: '75', initial: '72.25', touched: true, shownText: '72.3' });
+  // the user switches the display to °C (a session property bound to unitConversions)
+  let prev = c.props;
+  c.props = { props: cfg1, delegate: live(72.25, 1), eventsEnabled: true };
+  c.componentDidUpdate(prev);
+  assert.equal(c.state.edit, null, 'closed: the typed 75 was meant in degF, the display now shows °C');
+  assert.equal(calls.bubble.length, 1);
+  assert.equal(calls.bubble[0].tone, 'warn');
+  assert.match(calls.bubble[0].text, /converted to °C/);
+  assert.match(calls.bubble[0].text, /\(°F\)/);
+  // the next live value: no "Current value changed to 22.8 degF" (a °C number with the tag's units)
+  prev = c.props;
+  c.props = { props: cfg1, delegate: live(73, 2), eventsEnabled: true };
+  c.componentDidUpdate(prev);
+  assert.equal(calls.bubble.length, 1);
+  assert.deepEqual(calls.sent, []);
+});
+
+test('"Current value changed" while a choice editor stays open names the value as shown: converted number, converted units', () => {
+  const { NS } = load();
+  const sp = { setpoint: { enabled: true, mode: 'protected', options: [{ value: 70 }, { value: 75 }] } };
+  const live = (v, seq) => D(snapTemp({ value: { v, t: 1, type: 'Float8', q: GOOD } }), { valueSeq: seq });
+  const run = (props, v) => {
+    const cfg = cfgOf(NS, props);
+    const { c, calls } = fakeComponent(NS, { props: { props: cfg, delegate: live(72.25, 1), eventsEnabled: true }, _bindRoot() {}, _warnV1() {} });
+    c.state.edit = edit({ kind: 'options', choice: -1, shownText: NS.dt.resolve(cfg, live(72.25, 1), ENV).valueText });
+    const prev = c.props;
+    c.props = { props: cfg, delegate: live(v, 2), eventsEnabled: true };
+    c.componentDidUpdate(prev);
+    assert.ok(c.state.edit, 'an option list writes no converted number: it stays open');
+    return calls.bubble.map((b) => b.text);
+  };
+  // 77 degF = 25 °C
+  assert.deepEqual(run(Object.assign({ unitConversions: [F2C] }, sp), 77), ['Current value changed to 25.0 °C'], 'old: "25.0 degF"');
+  assert.deepEqual(run(sp, 77), ['Current value changed to 77.0 degF'], 'no conversion: as before');
+});

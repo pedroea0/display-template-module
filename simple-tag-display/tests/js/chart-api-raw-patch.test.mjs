@@ -317,6 +317,104 @@ test('exact stats: a per-pen definitive answer is cached; a per-pen timeout is t
   s.comp.componentWillUnmount();
 });
 
+// ---- exact brush statistics, raw fetches and unitConversions ----------------------------------------------------------
+// The harness tags: Temp in degF, Pressure in psi; the route's samples are 50 + 40 sin(t / 1 min).
+const F2C = { from: '°F', to: '°C', scale: 5 / 9, offset: -160 / 9 };
+const C2F = { from: '°C', to: '°F', scale: 1.8, offset: 32 };
+const routeV = (t) => 50 + Math.sin(t / 60000) * 40;
+const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg || ''} ${a} != ${b}`);
+const rawFetches = (s) => s.fetches.filter((b) => b.mode === 'raw').length;
+async function exactSettled(s) {
+  for (let i = 0; i < 200 && (!s.comp._exact || s.comp._exact.loading); i++) { await sleep(10); await flush(); }
+}
+
+test('exact stats: a unitConversions change drops the old-unit raw samples and fetches the brush again in the new units', async () => {
+  const raw = AGG().raw;
+  raw.unitConversions = [];
+  const s = await mounted({ raw });
+  await flush();
+  const e = s.comp.engine, ix = s.comp.ix;
+  const view = () => s.comp._brushView(s.comp.props.props);
+  const vp = e.viewport.get();
+  ix.addBrush({ start: Math.round(vp.max - 1800000), end: Math.round(vp.max - 1200000), plot: 0 });
+  view(); await exactSettled(s);
+  const before = view();
+  const t0 = before.stats['p:0'], p0 = before.stats['p:1'];
+  assert.equal(before.loading, false);
+  assert.equal(t0.approx, false, 'exact numbers');
+  const n0 = rawFetches(s);
+  // the user switches the display to °C
+  s.tree.unitConversions = [F2C];
+  s.rerender();
+  assert.equal(s.comp._exactCache.size, 0, 'the raw samples converted with the old entry are dropped (old: kept, same key)');
+  assert.equal(s.comp._exact, null);
+  view(); await exactSettled(s);
+  const after = view();
+  assert.equal(rawFetches(s), n0 + 1, 'the brush range is fetched again');
+  assert.equal(after.stats['p:0'].approx, false);
+  near(after.stats['p:0'].average, (t0.average - 32) * 5 / 9, 'average in °C (old: the °F number)');
+  near(after.stats['p:0'].minimum, (t0.minimum - 32) * 5 / 9, 'minimum');
+  near(after.stats['p:0'].maximum, (t0.maximum - 32) * 5 / 9, 'maximum');
+  near(after.stats['p:1'].average, p0.average, 'the psi pen is not converted');
+  assert.equal(s.comp._pens[0].units, '°C');
+  // and back: the °F numbers again
+  s.tree.unitConversions = [];
+  s.rerender();
+  view(); await exactSettled(s);
+  near(view().stats['p:0'].average, t0.average, 'back in °F');
+  s.comp.componentWillUnmount();
+});
+
+test('exact stats: an answer whose pen started converting while it was on its way (EngUnit push) is dropped and fetched again', async () => {
+  const raw = AGG().raw;
+  raw.unitConversions = [C2F];                       // Temp is degF: no entry applies yet
+  const s = await mounted({ raw });
+  await flush();
+  const e = s.comp.engine, ix = s.comp.ix;
+  const pending = [];
+  e.fetchRaw = (o) => new Promise((res) => pending.push({ o, res }));
+  const view = () => s.comp._brushView(s.comp.props.props);
+  const vp = e.viewport.get();
+  ix.addBrush({ start: Math.round(vp.max - 1800000), end: Math.round(vp.max - 1200000), plot: 0 });
+  view(); await flush();
+  assert.equal(pending.length, 1);
+  // a chart.pens push: Temp's EngUnit is °C now, so C2F applies (the prop did not change)
+  s.source.snap.pens[0] = Object.assign({}, s.source.snap.pens[0], { meta: Object.assign({}, s.source.snap.pens[0].meta, { engUnit: '°C' }) });
+  s.source.emit('pens');
+  pending[0].res({ pens: pending[0].o.penKeys.map((k) => ({ key: k, t: [vp.max - 1500000], v: [1], status: 'ok' })) });
+  await flush();
+  assert.equal(s.comp._exact, null, 'the answer was converted with the new entry under the old key: dropped');
+  assert.equal(s.comp._exactCache.size, 0);
+  view(); await flush();
+  assert.equal(pending.length, 2, 'fetched again under the new key');
+  s.comp.componentWillUnmount();
+});
+
+test('raw fetch (raw CSV export) of a statistic pen that keeps the tag’s units label is in the tag’s units; a value pen’s is converted', async () => {
+  const s = await mounted({ raw: { pens: [{ tagPath: '[default]CTG/Temp', aggregation: 'Count' }, { tagPath: '[default]CTG/Pressure' }],
+    query: { mode: 'aggregated' }, unitConversions: [F2C], timeRange: { realtime: { value: 1, unit: 'hours' }, refreshRate: 0 } } });
+  await flush();
+  const api = s.comp.api;
+  const pen = () => api.pens().find((p) => p.key === 'p:0');
+  // the CSV column is "<label> (<units>)": a Count keeps the tag's units label, so its raw samples must too
+  assert.equal(pen().units, 'degF');
+  assert.equal(pen().conversion, null);
+  const end = Date.now(), start = end - 60000;
+  const res = await api.history.fetchRaw({ start, end, penKeys: ['p:0'] });
+  const rp = res.pens.find((p) => p.key === 'p:0');
+  assert.ok(rp.v.length > 10);
+  rp.t.forEach((t, i) => near(rp.v[i], routeV(t), 'tag units under a degF column (old: converted to °C)'));
+  // the same tag as a value pen: label and raw samples both converted
+  s.tree.pens = [{ tagPath: '[default]CTG/Temp' }, { tagPath: '[default]CTG/Pressure' }];
+  s.rerender();
+  await flush();
+  assert.equal(pen().units, '°C');
+  const r2 = (await api.history.fetchRaw({ start, end, penKeys: ['p:0'] })).pens.find((p) => p.key === 'p:0');
+  assert.ok(r2.v.length > 10);
+  r2.t.forEach((t, i) => near(r2.v[i], (routeV(t) - 32) * 5 / 9, '°C'));
+  s.comp.componentWillUnmount();
+});
+
 // ---- series.rows words via NS.i18n -----------------------------------------------------------------------------------
 test('api.series.rows headers and quality words come from NS.i18n (chart.rows.*)', async () => {
   const s = await mounted();

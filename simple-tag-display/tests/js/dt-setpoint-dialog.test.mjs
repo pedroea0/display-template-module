@@ -99,3 +99,78 @@ test('OVERLAY_STOP_EVENTS: every bubbling React event outside ctg-common GUARD_E
   for (const n of ['onMouseEnter', 'onMouseLeave', 'onPointerEnter', 'onPointerLeave']) assert.ok(!set.has(n), n);
   assert.equal(set.size, NS.dt.OVERLAY_STOP_EVENTS.length, 'no duplicates');
 });
+
+// ---- unitConversions ------------------------------------------------------------------------------------------------
+// snapSp is in degF; the display shows °C.
+const F2C = { from: '°F', to: '°C', scale: 5 / 9, offset: -160 / 9 };
+const cfgSp = (NS, props) => NS.dt.makeReducer()(tree(Object.assign({ tagPath: PATH }, props)));
+function findAll(node, pred, out = []) {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) { node.forEach((n) => findAll(n, pred, out)); return out; }
+  if (pred(node)) out.push(node);
+  findAll(node.children, pred, out);
+  if (node.props) findAll(node.props.children, pred, out);
+  return out;
+}
+
+test('writeGuard: capability and quality refusals come before UNIT_CONVERTED, so a user who cannot write is told why', () => {
+  const { NS } = load();
+  const sp = { setpoint: { enabled: true } };
+  const conv = cfgSp(NS, Object.assign({ unitConversions: [F2C] }, sp));
+  const plainCfg = cfgSp(NS, sp);
+  const g = (cfg, snap, env = ENV) => NS.dt.writeGuard(cfg, D(snap), env);
+  assert.equal(g(conv, snapSp()).code, 'UNIT_CONVERTED', 'a writer: the conversion is the reason');
+  for (const r of ['FORBIDDEN_ROLE', 'AUTH_REQUIRED', 'WRITE_DENIED', 'READ_ONLY', 'LIMITS_UNAVAILABLE']) {
+    const x = g(conv, withWrite(cap(false, r)));
+    assert.equal(x.code, r, r + ' (was UNIT_CONVERTED: "switch back to °F", which would not let them write either)');
+    assert.equal(x.text, g(plainCfg, withWrite(cap(false, r))).text, r + ': the same text as without a conversion');
+  }
+  assert.equal(g(conv, snapSp({ capabilities: Object.assign({}, snapSp().capabilities, { write: undefined }) })).code, 'LOADING');
+  const bad = snapSp({ value: { v: 75, t: 1, type: 'Float8', q: { code: 12, name: 'Bad', level: 'bad' } } });
+  assert.equal(g(conv, bad).code, 'BAD_QUALITY');
+  // the dialog and the menu show the same reason
+  assert.equal(NS.dt.dialogBlock(conv, D(withWrite(cap(false, 'FORBIDDEN_ROLE'))), ENV, PATH), "You don't have permission to change this value.");
+  // Designer preview: the viewer's own refusals are ignored there, the conversion still greys the field out
+  const PREVIEW = Object.assign({}, ENV, { canInteract: false });
+  assert.equal(g(conv, withWrite(cap(false, 'FORBIDDEN_ROLE')), PREVIEW).code, 'UNIT_CONVERTED');
+  assert.equal(g(conv, snapSp({ capabilities: Object.assign({}, snapSp().capabilities, { write: undefined }) }), PREVIEW).code, 'UNIT_CONVERTED');
+  assert.equal(g(plainCfg, withWrite(cap(false, 'FORBIDDEN_ROLE')), PREVIEW).code, null);
+});
+
+test('options while converted: unlabelled numbers name the tag’s units; labels, strings and Booleans unchanged', () => {
+  const { NS } = load();
+  const options = [{ value: 70 }, { value: 75, label: 'Comfort' }, { value: '80' }, { value: 'eco' }];
+  const conv = cfgSp(NS, { unitConversions: [F2C], setpoint: { enabled: true, options } });
+  const plainCfg = cfgSp(NS, { setpoint: { enabled: true, options } });
+  const labels = (cfg, snap = snapSp()) => [...NS.dt.choiceOptions(cfg, 'options', snap)].map((o) => o.label);   // (another realm's array)
+  assert.deepEqual(labels(conv), ['70 degF', 'Comfort', '80 degF', 'eco'], 'a bare 70 would read as 70 °C');
+  assert.deepEqual(labels(plainCfg), ['70', 'Comfort', '80', 'eco']);
+  assert.deepEqual(labels(conv, snapSp({ meta: Object.assign({}, snapSp().meta, { engUnit: 'kPa' }) })), ['70', 'Comfort', '80', 'eco'], 'no entry for the tag');
+  assert.deepEqual(labels(conv, snapSp({ value: { v: 'a', t: 1, type: 'String', q: GOOD }, meta: Object.assign({}, snapSp().meta, { dataType: 'String' }) })),
+    ['70', 'Comfort', '80', 'eco'], 'a String tag shows no converted value');
+  assert.deepEqual(labels(conv, null), ['70', 'Comfort', '80', 'eco'], 'no snapshot yet');
+  // units.text names the tag's own units
+  assert.equal(labels(cfgSp(NS, { unitConversions: [F2C], units: { text: '°F' }, setpoint: { enabled: true, options } }))[0], '70 °F');
+  // the value shown from the same list (states.useSetpointOptions) and the setpoint dialog's buttons agree
+  assert.equal(NS.dt.resolve(conv, D(snapSp({ value: { v: 70, t: 1, type: 'Float8', q: GOOD } })), ENV).valueText, '70 degF');
+  const dlg = new NS.dt.DtSetpointDialog({ cfg: conv, d: D(snapSp({ value: { v: 70, t: 1, type: 'Float8', q: GOOD } })), env: ENV,
+    vm: { labelText: 'SP', tagName: 'DT_SP', valueText: '70', unitsText: '', qLevel: 'good' }, target: { tagPath: PATH },
+    submit: () => ({ promise: new Promise(() => {}) }), onClose() {} });
+  const choice = findAll(dlg.render(), (n) => n.props && Array.isArray(n.props.options))[0];
+  assert.ok(choice, 'the option buttons');
+  assert.deepEqual([...choice.props.options].map((o) => o.label), ['70 degF', 'Comfort', '80 degF', 'eco']);
+});
+
+test('Change History notes that its values are in the tag’s own units while the display converts them', () => {
+  const { NS } = load();
+  const dlg = (cfg) => {
+    const x = new NS.dt.DtHistoryDialog({ env: { timeZone: 'UTC' }, vm: { labelText: 'SP' }, target: { tagPath: PATH }, cfg, d: D(snapSp()),
+      onClose() {}, query: () => new Promise(() => {}) });
+    x.state = { loading: false, error: null, rows: [{ t: 1, user: 'operator', value: '75 (was 70) [ui=popup]', status: 'Good', action: 'tag write' }] };
+    return findAll(x.render(), (n) => n.props && n.props['data-dt-converted']);
+  };
+  const note = dlg(cfgSp(NS, { unitConversions: [F2C], menu: { changeHistory: { enabled: true } } }));
+  assert.equal(note.length, 1);
+  assert.match(String(note[0].children[0]), /tag’s own units \(°F\)/);
+  assert.equal(dlg(cfgSp(NS, { menu: { changeHistory: { enabled: true } } })).length, 0, 'no note without a conversion');
+});

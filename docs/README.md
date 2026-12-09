@@ -12,7 +12,7 @@ its right-click **Trend Tag** sends the tag to the **Click To Graph Chart**, a P
 multiple axes, stacked plots, X-Trace, zoom, statistics, a tag browser and export. Every action runs on the gateway as
 the logged-in Perspective user.
 
-These pages describe version **2.0.0**.
+These pages describe version **2.2.0** (what changed: [Changelog](../CHANGELOG.md)).
 
 ## Start here
 
@@ -36,6 +36,7 @@ These pages describe version **2.0.0**.
 | Know which style wins (component vs project stylesheet vs state colours) | [The cascade](user-guide/components/display-template/styling.md#the-cascade-what-wins) |
 | Style the chart (colours, axes, grid, panels) | [Chart styling](user-guide/components/ctg-chart/panels-and-tools.md#styling) |
 | Configure pens, axes, plots and history queries | [Pens, axes and plots](user-guide/components/ctg-chart/pens-axes-plots.md) |
+| Show tags in other units (e.g. a per-user °C / °F choice) | [Unit conversion](user-guide/unit-conversion.md) |
 | Configure the tag browser, export or annotations | [Panels and tools](user-guide/components/ctg-chart/panels-and-tools.md) |
 | React to a write or a chart change in a script | [Display Template events](user-guide/components/display-template/events.md), [chart events](user-guide/components/ctg-chart/events.md) |
 | Copy a ready-made setup | [Display Template recipes](user-guide/components/display-template/recipes.md), [chart recipes](user-guide/components/ctg-chart/recipes.md), [Samples](user-guide/samples/README.md) |
@@ -55,7 +56,7 @@ These pages describe version **2.0.0**.
 
 | | |
 |---|---|
-| Module version | 2.0.0 |
+| Module version | 2.2.0 ([Changelog](../CHANGELOG.md)) |
 | Ignition | 8.3.x with Perspective (from 8.3.1; developed and tested on 8.3.10) |
 | Module ID | `com.example.simpletagdisplay.SimpleTagDisplay` (unchanged since 1.x) |
 

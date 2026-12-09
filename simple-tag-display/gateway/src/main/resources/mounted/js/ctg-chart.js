@@ -2581,16 +2581,43 @@
       if (!meta || !this.props || /^bool/i.test(String(meta.dataType || ''))) return null;
       return NS.units.find(this.props.unitConversions, meta.engUnit);
     };
-    /**
-     * Hands every stored data key its pen's entry (SeriesStore.setUnit re-maps values converted with another one):
-     * after each pen-set reconciliation, so a unitConversions change, a new pen and an EngUnit that arrived or
-     * changed with a chart.pens push all take effect without a reload.
-     */
     /** The current entry of the pen with this key (null: none, or the pen is gone). */
     ChartEngine.prototype._unitOfKey = function (key) {
       for (var i = 0; i < this.pens.length; i++) if (this.pens[i].key === key) return this._unitFor(this.pens[i]);
       return null;
     };
+    /**
+     * The entry of the pen with this key when its label is converted (_penConversion), else null: a statistic pen
+     * that keeps the tag's units label (Count, Sum, Duration*…) gets none, so nothing shown under that label is in
+     * another unit.
+     */
+    ChartEngine.prototype._shownUnitOfKey = function (key) {
+      for (var i = 0; i < this.pens.length; i++) {
+        var pen = this.pens[i];
+        if (pen.key !== key) continue;
+        var pd = pen.dataKey ? this.store.get(pen.dataKey) : null;
+        return this._penConversion(pen, pd) ? this._unitFor(pen) : null;
+      }
+      return null;
+    };
+    /**
+     * Signature of the conversion a data key's values are shown in ('' = none): cached results computed from
+     * converted numbers carry it in their key (exact brush statistics), so another entry is never a cache hit.
+     */
+    ChartEngine.prototype._unitSigOf = function (dk) {
+      for (var i = 0; i < this.pens.length; i++) {
+        var pen = this.pens[i];
+        if (pen.dataKey !== dk) continue;
+        var e = this._shownUnitOfKey(pen.key);
+        return e ? e.scale + ':' + e.offset : '';
+      }
+      return '';
+    };
+    /**
+     * Hands every stored data key its pen's entry (SeriesStore.setUnit re-maps values converted with another one):
+     * after each pen-set reconciliation, so a unitConversions change, a new pen and an EngUnit that arrived or
+     * changed with a chart.pens push all take effect without a reload.
+     */
     ChartEngine.prototype._syncUnits = function () {
       var self = this;
       var changed = false;
@@ -3631,7 +3658,8 @@
       var lvl = val.q && val.q.level;
       var raw = typeof val.v === 'boolean' ? (val.v ? 1 : 0) : val.v;
       var good = (lvl == null || lvl === 'good') && NS.util.isFiniteNum(raw);
-      var shown = typeof val.v === 'boolean' ? raw : mapValue(convMap(this._unitFor(pen), 'value'), raw);
+      // converted exactly when the pen's label is (_penConversion: a noHistory pen's values are 'value' kind)
+      var shown = typeof val.v === 'boolean' || !this._penConversion(pen, null) ? raw : mapValue(convMap(this._unitFor(pen), 'value'), raw);
       return { v: good ? shown : null, q: val.q || null, t: NS.util.isFiniteNum(val.t) ? val.t : null, label: 'current' };
     };
     ChartEngine.prototype.penData = function (penKey) {
@@ -3869,8 +3897,10 @@
             var bms = NS.util.isFiniteNum(wp.bucketMs) ? wp.bucketMs : NS.util.isFiniteNum(win.bucketMs) ? win.bucketMs : null;
             var agg = down ? (typeof wp.aggregation === 'string' && wp.aggregation) || aggOf[key] || null : null;
             // display units, like the store (raw samples: the value map; a downgraded answer: by its aggregation)
-            // (the entry as it is when the answer arrives: a unitConversions change during the request applies too)
-            var m = convMap(self._unitOfKey(key), down ? convKind('aggregated', agg) : 'value');
+            // (the entry as it is when the answer arrives: a unitConversions change during the request applies too),
+            // but only for a pen whose label is converted: a Count / Sum / Duration… pen keeps the tag's units label,
+            // so its raw samples (a raw CSV column "Temp (°C)") stay in the tag's units too
+            var m = convMap(self._shownUnitOfKey(key), down ? convKind('aggregated', agg) : 'value');
             return { key: key, t: cols.t, v: mapColumn(m, cols.v), status: wp.status, downgraded: down,
               anchor: mapAnchor(m, validAnchor(wp.anchor)), bucketMs: down ? bms : null,
               aggregation: agg };
@@ -3972,10 +4002,12 @@
             pd.coverage = coverageOf({ start: win.start, end: win.end, mode: 'aggregated', bucketMs: win.bucketMs, bucketTime: win.bucketTime,
               aggregation: plan.aggregation }, wp);
             var u = unitOf[key] || {};                             // the strip in display units too
-            var m = convMap(self._unitOfKey(key), convKind('aggregated', (typeof wp.aggregation === 'string' && wp.aggregation) || u.aggregation));
+            var kind = convKind('aggregated', (typeof wp.aggregation === 'string' && wp.aggregation) || u.aggregation);
+            var m = convMap(self._unitOfKey(key), kind);
             pd.t = cols.t; pd.v = mapColumn(m, cols.v); pd.anchor = mapAnchor(m, validAnchor(wp.anchor));
             var vw = penView(pd, { live: false });
-            return { key: key, t: vw.t, v: vw.v, status: 'ok' };
+            // kind + map: the strip re-maps these rows in place when the pen's entry changes later (RangeSelector._remapUnits)
+            return { key: key, t: vw.t, v: vw.v, status: 'ok', kind: kind, map: m };
           });
           return { ok: true, pens: pens, window: { start: win.start != null ? win.start : plan.start, end: win.end != null ? win.end : plan.end,
             bucketMs: NS.util.isFiniteNum(win.bucketMs) ? win.bucketMs : plan.bucketMs } };
@@ -4008,18 +4040,23 @@
      * The unit conversion a model pen shows: null when no unitConversions entry applies or its values are not
      * converted (kind none: Count, Sum, Duration*, Pct*…), else {unit: {from, to, scale, offset, format, decimals,
      * kind}, meta: the pen meta in display units (engUnit = the entry's `to`, engLow / engHigh converted, tagEngUnit
-     * = the tag's own)}. The kind follows the stored data's domain (SeriesStore.setUnit applied the same one).
+     * = the tag's own)}. The kind follows the stored data's domain (SeriesStore.setUnit applied the same one); a
+     * noHistory pen shows only the tag's live value, so its kind is 'value' whatever its aggregation. The engineering
+     * limits are mapped like the pen's values (a StdDev pen: scale only), so they stay comparable with them
+     * (display.states.outOfBounds source engineering, axes range.mode engineering).
+     * This is THE rule for a pen's label: every number shown for the pen (fetchRaw, _liveOnlyCurrent) is converted
+     * exactly when this returns an entry.
      */
     ChartEngine.prototype._penConversion = function (pen, pd) {
       var entry = this._unitFor(pen);
       if (!entry) return null;
-      var kind = pd ? pdKind(pd) : convKind(null, pen.aggregation);
+      var kind = pd ? pdKind(pd) : !pen.dataKey && pen.info.status === 'noHistory' ? 'value' : convKind(null, pen.aggregation);
       if (kind === 'none') return null;
       var meta = pen.info.meta;
-      var vm = convMap(entry, 'value');
+      var km = convMap(entry, kind);
       var m = Object.assign({}, meta, { engUnit: entry.to, tagEngUnit: meta.engUnit });
-      if (NS.util.isFiniteNum(meta.engLow)) m.engLow = mapValue(vm, meta.engLow);
-      if (NS.util.isFiniteNum(meta.engHigh)) m.engHigh = mapValue(vm, meta.engHigh);
+      if (NS.util.isFiniteNum(meta.engLow)) m.engLow = mapValue(km, meta.engLow);
+      if (NS.util.isFiniteNum(meta.engHigh)) m.engHigh = mapValue(km, meta.engHigh);
       return {
         unit: { from: entry.from, to: entry.to, scale: entry.scale, offset: entry.offset, format: entry.format,
           decimals: entry.decimals, kind: kind },
@@ -4727,9 +4764,13 @@
      * Limits: source 'engineering' takes the tag's EngLow / EngHigh, a configured low / high overrides that side;
      * 'manual' only the configured ones. A low >= high is not a range: no limits. Colours are resolved for canvas
      * use (R: CSS variables -> concrete colours); null = the theme default at draw time (warn / textMuted / pen).
+     * Units: the limits are compared with the pen's values in display units. A configured low / high is in the TAG's
+     * units, like the Display Template's bounds.low / high (one PLC limit can be bound to both): `conv` (the model
+     * pen's unit {scale, offset, kind}, null = none) converts it like the pen's values; meta (display units when
+     * converted) already holds the converted engineering limits.
      */
     var DEFAULT_PEN_STATES = deepFreeze({ bad: { style: 'hatch', color: null }, oob: null, bool: null });
-    function penStates(display, meta, isBool, R) {
+    function penStates(display, meta, isBool, R, conv) {
       var st = display && display.states;
       if (!st) return DEFAULT_PEN_STATES;
       var res = typeof R === 'function' ? R : function (c) { return c; };
@@ -4740,8 +4781,9 @@
       } else if (st.outOfBounds.enabled) {
         var o = st.outOfBounds;
         var eng = o.source === 'engineering' && meta ? meta : null;
-        var low = o.low != null ? o.low : eng && NS.util.isFiniteNum(eng.engLow) ? eng.engLow : null;
-        var high = o.high != null ? o.high : eng && NS.util.isFiniteNum(eng.engHigh) ? eng.engHigh : null;
+        var cm = conv ? convMap(conv, conv.kind) : NO_MAP;
+        var low = o.low != null ? mapValue(cm, o.low) : eng && NS.util.isFiniteNum(eng.engLow) ? eng.engLow : null;
+        var high = o.high != null ? mapValue(cm, o.high) : eng && NS.util.isFiniteNum(eng.engHigh) ? eng.engHigh : null;
         if (low != null && high != null && !(high > low)) low = high = null;
         if (low != null || high != null) out.oob = { low: low, high: high, color: col(o.color), width: o.width };
       }
@@ -4752,7 +4794,7 @@
      * Pen view-models in gateway PenInfo order. modelPens = engine.model().pens; p = reduced
      * props; opts.background = plot background for the palette contrast guard. Returns PenVM[]:
      * {key, source, index, tagPath, label, color, colorExplicit, visible, axis (name, '' = auto), axisKey (set by
-     * assignAxes), plot, units, format, conversion ({from, to, kind} | null), display, drawType, interp, isBool,
+     * assignAxes), plot, units, format, conversion ({from, to, kind, scale, offset} | null), display, drawType, interp, isBool,
      * status, meta (display units when converted), trendable, approx,
      * downgraded, warn, incomplete, loading, limit, message, aggregation, drawable, states (penStates)}.
      */
@@ -4824,8 +4866,8 @@
           colorExplicit: NS.props.color(explicitColor), color: null,
           visible: visible !== false, axis: axis || '', axisKey: null, plot: Math.min(Math.max(0, plot | 0), plotCount - 1),
           units: conv ? units : units || (meta && meta.engUnit) || '', format: format || (meta && meta.formatString) || '',
-          conversion: conv ? { from: conv.from, to: conv.to, kind: conv.kind } : null,
-          display: display, drawType: dt.type, interp: dt.interp, isBool: isBool, states: penStates(display, meta, isBool, R),
+          conversion: conv ? { from: conv.from, to: conv.to, kind: conv.kind, scale: conv.scale, offset: conv.offset } : null,
+          display: display, drawType: dt.type, interp: dt.interp, isBool: isBool, states: penStates(display, meta, isBool, R, conv),
           status: mp.status, meta: meta, trendable: mp.trendable !== false, approx: !!mp.approx, downgraded: !!mp.downgraded,
           warn: mp.warn || null, incomplete: mp.incomplete || null, loading: !!mp.loading, limit: mp.limit, message: mp.message,
           aggregation: mp.aggregation, drawable: !!DRAWABLE[mp.status], shared: false, axisMissing: null,
@@ -6546,7 +6588,7 @@
       this.sig = '';               // structural signature of this.u
       this.parts = null;           // {shadeL, shadeR, win, start, end, msg}
       this.pens = [];              // PenVMs drawn
-      this.data = null;            // {sig, start, end, req: {start, end}, bucketMs, planBucketMs, fetchedAt, pens: {key: {t, v}}}
+      this.data = null;            // {sig, start, end, req: {start, end}, bucketMs, planBucketMs, fetchedAt, unitRev, pens: {key: {t, v, kind, map}}}
       this._dataSig = '';          // what the uPlot data was built from
       this.dom = null;             // the x domain drawn {start, end}
       this.pad = { l: PAD.bare, r: PAD.bare };
@@ -6713,7 +6755,7 @@
           self.failures = 0;
           self.lastError = null;
           var pens = {};
-          (r.pens || []).forEach(function (pp) { if (pp.status === 'ok') pens[pp.key] = { t: pp.t, v: pp.v }; });
+          (r.pens || []).forEach(function (pp) { if (pp.status === 'ok') pens[pp.key] = { t: pp.t, v: pp.v, kind: pp.kind || null, map: pp.map || null }; });
           self.data = { sig: sig, start: r.window ? r.window.start : dom.start, end: r.window ? r.window.end : dom.end,
             req: rsClampDomain(dom, e.L), bucketMs: r.window ? r.window.bucketMs : null, planBucketMs: planBucketMs, fetchedAt: Date.now(), pens: pens };
           self.metrics.fetches++;
@@ -6736,6 +6778,29 @@
       });
     };
     /**
+     * unitConversions: the fetched rows were converted with the pen's entry when they arrived (fetchOverview names the
+     * kind and map it applied). A later change of that entry (a unitConversions edit, an EngUnit push) re-maps them in
+     * place, like SeriesStore.setUnit does for the plots, so they never mix with a live tail in the new units and no
+     * request is needed. Returns true when rows changed (d.unitRev counts it, so _setData rebuilds).
+     */
+    RangeSelector.prototype._remapUnits = function () {
+      var d = this.data, e = this.host.engine;
+      if (!d || !e || typeof e._unitOfKey !== 'function') return false;
+      var changed = false;
+      Object.keys(d.pens).forEach(function (k) {
+        var p = d.pens[k];
+        if (!p || !p.map || !p.kind) return;
+        var m = convMap(e._unitOfKey(k), p.kind);
+        if (sameMap(m, p.map)) return;
+        var from = p.map;
+        p.v = p.v.map(function (x) { return remapValue(x, from, m); });
+        p.map = m;
+        changed = true;
+      });
+      if (changed) d.unitRev = (d.unitRev || 0) + 1;
+      return changed;
+    };
+    /**
      * uPlot data: per drawn pen its overview rows, plus (realtime) the plots' live samples after the last overview
      * row; joined (k-way merge, SECTION 4) and scaled per pen. Rebuilt only when its inputs changed.
      */
@@ -6744,9 +6809,10 @@
       if (!u) return;
       var e = this.host.engine;
       var rt = e._realtime();
+      this._remapUnits();
       var d = this.data;
       var keys = this.pens.map(function (vm) { return vm.key; });
-      var base = [d ? d.fetchedAt : 0, keys.join('|')].join('/');
+      var base = [d ? d.fetchedAt : 0, d ? d.unitRev || 0 : 0, keys.join('|')].join('/');
       var sig = base + '/' + (rt ? e._rev : 0);
       if (!force && sig === this._dataSig) return;
       // only the live tail moved: re-joined at most every RS.tailEveryMs (a render comes with every engine change)
@@ -9483,9 +9549,11 @@
           this.engine.setTimeZone(this._zone());
           this.engine.setProps(this.props.props);
           this._clearSettledOverrides();
-          if (prev.props.interaction.mode !== this.props.props.interaction.mode || prev.props.timeRange.mode !== this.props.props.timeRange.mode) this._rangeEpoch++;
+          var unitsChanged = !NS.units.same(prev.props.unitConversions, this.props.props.unitConversions);
           // other units: the automatic Y ranges start fresh (no hysteresis carried over from the old numbers)
-          else if (!NS.units.same(prev.props.unitConversions, this.props.props.unitConversions)) this._rangeEpoch++;
+          if (unitsChanged || prev.props.interaction.mode !== this.props.props.interaction.mode || prev.props.timeRange.mode !== this.props.props.timeRange.mode) this._rangeEpoch++;
+          // ... and the exact brush statistics are computed again: their raw samples were converted with the old entries
+          if (unitsChanged) this._resetExact();
           this._adoptInteraction(prev.props);
           // a responsiveWidth set at run time / in the Designer applies now, not at the next resize
           if (prev.props.toolbar.responsiveWidth !== this.props.props.toolbar.responsiveWidth && this.state.rootW > 0) {
@@ -10478,6 +10546,20 @@
         }
       }
       /**
+       * Drops every exact-statistics entry and the brush stats computed from them (a running request is aborted): after
+       * a unitConversions change their raw samples are in the old units. The next render fetches the selected brush again.
+       */
+      _resetExact() {
+        this._abortExact();
+        this._exactCache.clear();
+        this._brushCache.clear();
+      }
+      /** The conversion signature of the needed data keys (engine._unitSigOf): part of an exact entry's key. */
+      _exactUnitSig(need) {
+        var e = this.engine;
+        return e ? need.map(function (dk) { return e._unitSigOf(dk); }).join(',') : '';
+      }
+      /**
        * Exact statistics for a brush (rangeBrush.exactStats): when a pen's data in the range is aggregated, ONE
        * raw request (ChartApi history.fetchRaw semantics: priority user, onTooManyPoints "aggregate") for those
        * pens over [start, end]; the result is kept per brush geometry (id + range + pens, up to EXACT.cache
@@ -10497,6 +10579,11 @@
        * Memory: entries of brush geometries that no longer exist are dropped whenever the brushes change
        * (_pruneExact: move, resize, remove, Clear, a binding), and the cached raw samples are bounded by
        * _trimExact (see EXACT.pointsShare).
+       *
+       * Units: the raw samples are converted when they arrive (fetchRaw), so the key also carries each needed pen's
+       * conversion (engine._unitSigOf): an entry converted with another unitConversions entry is never a hit. A
+       * unitConversions change drops them all (_resetExact); an answer whose pens changed conversion while it was on
+       * its way (an EngUnit push) is thrown away and fetched again.
        */
       _exactFor(br, vms, p) {
         var e = this.engine;
@@ -10509,7 +10596,8 @@
         });
         if (!need.length) return null;
         need.sort();                               // order-independent: a reorder of the same pens is a cache hit
-        var key = br.id + '|' + br.start + '|' + br.end + '|' + need.join(',');
+        var usig = this._exactUnitSig(need);
+        var key = br.id + '|' + br.start + '|' + br.end + '|' + need.join(',') + '|' + usig;
         var cur = this._exact;
         if (cur && cur.key === key) return cur;
         this._abortExact();
@@ -10521,7 +10609,7 @@
           return ex;
         }
         ex = { key: key, brushKey: exactBrushKey(br), loading: true, failed: false, transient: false, failedAt: 0, views: {},
-          ac: null, attempt: 0, start: br.start, end: br.end, need: need, points: 0 };
+          ac: null, attempt: 0, start: br.start, end: br.end, need: need, usig: usig, points: 0 };
         this._exactCache.set(key, ex);
         while (this._exactCache.size > EXACT.cache) this._exactCache.delete(this._exactCache.keys().next().value);
         this._exact = ex;
@@ -10549,6 +10637,15 @@
         e.fetchRaw({ start: ex.start, end: ex.end, penKeys: penKeys, signal: ac ? ac.signal : undefined }).then(function (res) {
           if (self._exact !== ex || !self._alive || ex.ac !== mine) return;
           ex.ac = null;
+          if (self._exactUnitSig(ex.need) !== ex.usig) {
+            // a needed pen's conversion changed during the request (fetchRaw converted with the new entry, the key
+            // names the old one): dropped; the next render starts an entry under the new key
+            if (self._exactCache.get(ex.key) === ex) self._exactCache.delete(ex.key);
+            self._exact = null;
+            self._brushCache.clear();
+            self.forceUpdate();
+            return;
+          }
           var code = res && res.error;
           if (code && EXACT_RETRYABLE[code] && ex.attempt < EXACT.retries) {
             ex.attempt++;

@@ -367,7 +367,7 @@
                           "null"
                         ],
                         "default": null,
-                        "description": "Low limit. Empty = the tag's Engineering Low (source engineering) or no low limit (manual)."
+                        "description": "Low limit, in the tag's units (like the Display Template's bounds.low): with a unitConversions entry it is converted like the pen's values. Empty = the tag's Engineering Low (source engineering) or no low limit (manual)."
                       },
                       "high": {
                         "type": [
@@ -375,7 +375,7 @@
                           "null"
                         ],
                         "default": null,
-                        "description": "High limit. Empty = the tag's Engineering High (source engineering) or no high limit (manual)."
+                        "description": "High limit, in the tag's units (like the Display Template's bounds.high): with a unitConversions entry it is converted like the pen's values. Empty = the tag's Engineering High (source engineering) or no high limit (manual)."
                       },
                       "color": {
                         "type": "string",
@@ -1158,7 +1158,7 @@
     "unitConversions": {
       "type": "array",
       "default": [],
-      "description": "Display-only unit conversions, e.g. [{\"from\": \"°C\", \"to\": \"°F\", \"scale\": 1.8, \"offset\": 32}]. Each pen uses the first entry whose 'from' matches its tag's Engineering Units (static and trend-list pens alike; Boolean tags never). History, live values, axes, X-Trace, pen table statistics, CSV and PNG show the converted values; automatic axes group by the converted label. Statistic aggregations: Range and StdDev scale only, Variance by scale squared; Count, Sum, Duration*, CountOn / Off and Pct* are not converted. Manual numbers (axes[].range, plots[].markers, outOfBounds low / high) are display units. The gateway and the historian stay in the tag's units. Not a security setting: may be bound to anything, e.g. a session property holding the user's unit choice. Empty = no conversion.",
+      "description": "Display-only unit conversions, e.g. [{\"from\": \"°C\", \"to\": \"°F\", \"scale\": 1.8, \"offset\": 32}]. Each pen uses the first entry whose 'from' matches its tag's Engineering Units (static and trend-list pens alike; Boolean tags never). History, live values, axes, X-Trace, pen table statistics, CSV and PNG show the converted values; automatic axes group by the converted label. Statistic aggregations: Range and StdDev scale only, Variance by scale squared; Count, Sum, Duration*, CountOn / Off and Pct* are not converted. Manual axis ranges and plot markers (axes[].range, plots[].markers) are display units; display.states.outOfBounds low / high are in the tag's units and converted like the pen's values (as Display Template bounds). The gateway and the historian stay in the tag's units. Not a security setting: may be bound to anything, e.g. a session property holding the user's unit choice. Empty = no conversion.",
       "items": {
         "type": "object",
         "required": [

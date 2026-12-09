@@ -73,7 +73,8 @@ These apply to `direct` and `protected` mode:
 - A String longer than 4096 characters cannot be edited here (only its first 4096 characters reach the browser), nor can
   a String that contains line breaks (the single-line editors would drop them).
 - A number shown converted by [`unitConversions`](../../unit-conversion.md#display-template) cannot be typed in: the
-  limits, the step guard and the write are in the tag's own units. Boolean, option-list and String writes still work.
+  limits, the step guard and the write are in the tag's own units. Boolean, option-list and String writes still work;
+  unlabelled numeric options then show the tag's units (`22 °C`), since that is what they write.
 
 ## Confirmation, step guard and read-back
 

@@ -513,7 +513,7 @@ test('PenVMs and automatic axes use the converted label, range and pattern', asy
   const vmsOf = () => C.buildPens(engine.model().pens, engine.props);
   const vms = vmsOf();
   assert.equal(vms[0].units, '°F', 'to wins over pens[].units');
-  assert.deepEqual(plain(vms[0].conversion), { from: '°C', to: '°F', kind: 'value' });
+  assert.deepEqual(plain(vms[0].conversion), { from: '°C', to: '°F', kind: 'value', scale: 1.8, offset: 32 });
   assert.equal(vms[0].format, '#,##0.00');
   assert.equal(vms[1].units, '°F');
   assert.equal(vms[1].conversion, null);
@@ -527,5 +527,169 @@ test('PenVMs and automatic axes use the converted label, range and pattern', asy
   assert.equal(plainVms[0].format, '#,##0.0');
   C.assignAxes(plainVms, engine.props);
   assert.notEqual(plainVms[0].axisKey, plainVms[1].axisKey);
+  engine.dispose();
+});
+
+// ---- Click To Graph Chart: statistic pens, noHistory pens, out-of-bounds limits, the overview strip --------------
+const T = '[default]CTG/Temp';
+/** Each aggregation's constant answer (value aggregations and raw samples: 20). */
+const AGG_V = { StdDev: 2, Range: 3, Variance: 4, Count: 7 };
+/** Fake /v2/history that also answers aggregated requests: one row per bucket, each pen's aggregation named. */
+function aggRoute(clock) {
+  const calls = [];
+  const fn = (url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push({ body, at: clock.now() });
+    const now = clock.now();
+    const end = Math.min(body.end, now);
+    const agg = body.mode === 'aggregated';
+    const step = agg ? (body.bucketMs || 60000) : S;
+    const json = {
+      v: 2, ok: true, requestId: body.requestId, serverNow: now,
+      window: { start: body.start, end, mode: body.mode, aggregation: body.aggregation, bucketMs: agg ? step : null,
+        bucketTime: agg ? 'start' : null, aligned: false, downgraded: false },
+      pens: body.pens.map((p) => {
+        const from = p.since != null && p.since >= body.start ? p.since + 1 : body.start;
+        const t = [];
+        for (let x = Math.ceil(from / step) * step; x < end; x += step) t.push(x);
+        const a = agg ? p.aggregation || body.aggregation : null;
+        const val = a && AGG_V[a] != null ? AGG_V[a] : 20;
+        return { key: p.key, tagPath: p.tagPath, status: 'ok', t, v: t.map(() => val), aggregation: a || undefined,
+          bucketMs: agg ? step : undefined, anchor: null, replaceFrom: null, downgraded: false, count: t.length };
+      }),
+    };
+    return Promise.resolve({ status: 200, headers: { get: () => null }, text: () => Promise.resolve(JSON.stringify(json)) });
+  };
+  fn.calls = calls;
+  return fn;
+}
+/** An engine over aggRoute; `infos` = the gateway's pens (default: one °C pen per raw.pens entry, all on Temp). */
+function setupAgg(raw, infos) {
+  const { C, NS } = load();
+  const clock = fakeClock(T0);
+  const route = aggRoute(clock);
+  const queue = new C.HistoryQueue({ maxConcurrent: 2, now: clock.now, timers: clock.timers });
+  const source = fakeSource(infos || raw.pens.map((p, i) => penInfo(i, p.tagPath, META_C)));
+  source.values = {};
+  const doc = { hidden: false, addEventListener() {}, removeEventListener() {} };
+  const engine = new C.ChartEngine({ id: 'c1', source, queue, now: clock.now, timers: clock.timers, document: doc, fetch: route,
+    props: C.reduceProps(raw), timeZone: 'UTC', plotWidth: 1000 });
+  const vms = () => C.buildPens(engine.model().pens, engine.props);
+  return { C, NS, P: NS.chartPanels, clock, route, source, engine, vms };
+}
+const HOUR_AGG = { query: { mode: 'aggregated' }, timeRange: { realtime: { value: 60, unit: 'minutes' }, refreshRate: 0 } };
+
+test('statistic pens: Engineering Low / High follow the pen’s own conversion (StdDev scale, Variance scale², Count none)', async () => {
+  const raw = Object.assign({ unitConversions: [C2F], pens: [{ tagPath: T }, { tagPath: T, aggregation: 'StdDev' },
+    { tagPath: T, aggregation: 'Variance' }, { tagPath: T, aggregation: 'Count' }] }, HOUR_AGG);
+  const s = setupAgg(raw);
+  s.engine.start();
+  await s.clock.advance(10);
+  const stored = s.engine.pens.map((p) => s.engine.store.get(p.dataKey).v[0]);
+  near(stored[0], 68); near(stored[1], 3.6); near(stored[2], 12.96); near(stored[3], 7);
+  const m = s.engine.model().pens;
+  near(m[0].meta.engLow, 32); near(m[0].meta.engHigh, 212);
+  // the limits are mapped like the values they are compared with (old: the value map, 32..212, for all three)
+  near(m[1].meta.engLow, 0, 'StdDev'); near(m[1].meta.engHigh, 180, 'StdDev');
+  near(m[2].meta.engLow, 0, 'Variance'); near(m[2].meta.engHigh, 324, 'Variance');
+  assert.equal(m[3].unit, null, 'Count: not converted');
+  assert.equal(m[3].meta.engHigh, 100, 'the tag’s own limits');
+  const vms = s.vms();
+  assert.deepEqual(vms.map((v) => v.units), ['°F', '°F', '°F', '°C']);
+  assert.deepEqual(vms.map((v) => v.conversion && v.conversion.kind), ['value', 'delta', 'square', null]);
+  s.engine.dispose();
+});
+
+test('a noHistory pen shows its live value converted under the converted label, whatever its aggregation', async () => {
+  const raw = { unitConversions: [C2F], pens: [{ tagPath: T }, { tagPath: '[default]CTG/TempNH', aggregation: 'Count' }],
+    timeRange: { realtime: { value: 15, unit: 'minutes' }, refreshRate: 1000 } };
+  const s = setupAgg(raw, [penInfo(0, T, META_C),
+    { key: 'p:1', source: 'pens', index: 1, tagPath: '[default]CTG/TempNH', name: 'TempNH', status: 'noHistory', meta: META_C, trendable: false }]);
+  s.engine.start();
+  await s.clock.advance(10);
+  const val = { v: 25, q: GOOD, t: s.clock.now() };
+  s.source.values['p:1'] = val;
+  s.source.emit('values', { 'p:1': val });
+  near(s.engine.current('p:1').v, 77, 'the live value converted');
+  assert.equal(s.vms()[1].units, '°F', 'and labelled so (old: °C, the Count rule, over a converted 77)');
+  s.engine.setProps(s.C.reduceProps(Object.assign({}, raw, { unitConversions: [] })));
+  assert.equal(s.engine.current('p:1').v, 25);
+  assert.equal(s.vms()[1].units, '°C');
+  s.engine.dispose();
+});
+
+test('display.states.outOfBounds low / high are in the tag’s units (like Display Template bounds) and drawn converted like the pen', async () => {
+  const oob = (o) => ({ states: { outOfBounds: Object.assign({ enabled: true, source: 'manual' }, o) } });
+  const pens = [
+    { tagPath: T, display: oob({ high: 25 }) },                              // 25 °C = 77 °F
+    { tagPath: T, display: oob({ source: 'engineering', low: 10 }) },       // 10 °C = 50 °F; EngHigh 100 °C = 212 °F
+    { tagPath: T, aggregation: 'StdDev', display: oob({ high: 2 }) },        // a spread: 2 °C = 3.6 °F
+    { tagPath: T, aggregation: 'Count', display: oob({ high: 5 }) },         // a count: never converted
+  ];
+  const raw = Object.assign({ unitConversions: [C2F], pens }, HOUR_AGG);
+  const s = setupAgg(raw);
+  s.engine.start();
+  await s.clock.advance(10);
+  const lim = (vms) => vms.map((v) => v.states.oob && [v.states.oob.low, v.states.oob.high]);
+  const conv = s.vms();
+  const got = lim(conv);
+  [[null, 77], [50, 212], [null, 3.6], [null, 5]].forEach(([lo, hi], i) => {
+    if (lo == null) assert.equal(got[i][0], null, 'low ' + i); else near(got[i][0], lo, 'low ' + i);
+    near(got[i][1], hi, 'high ' + i + ' (old: the typed number taken as display units)');
+  });
+  // the settings panel's "Limits in use" follows the same rule
+  conv.forEach((vm) => {
+    const p = s.P.oobLimits(vm.display.states.outOfBounds, vm.meta, vm.conversion);
+    assert.deepEqual(plain(p), { low: vm.states.oob.low, high: vm.states.oob.high });
+  });
+  // one PLC limit bound to a Display Template's bounds.high and to this pen: the same number on both
+  const dt = s.NS.dt.resolve(cfgOf(s.NS, { unitConversions: [C2F], bounds: { enabled: true, high: 25 } }), D(snapC()), ENV);
+  near(dt.bounds.high, conv[0].states.oob.high, 'DT and chart agree');
+  // without a conversion the limits are used as typed
+  s.engine.setProps(s.C.reduceProps(Object.assign({}, raw, { unitConversions: [] })));
+  assert.deepEqual(lim(s.vms()), [[null, 25], [10, 100], [null, 2], [null, 5]]);
+  s.engine.dispose();
+});
+
+test('range selector (realtime): a unitConversions change re-maps the strip’s rows in place, never mixed with the live tail', async () => {
+  const raw = Object.assign({ unitConversions: [], pens: [{ tagPath: T }], rangeSelector: { visible: true } }, HOUR_AGG);
+  const s = setupAgg(raw);
+  const { C, engine, clock } = s;
+  engine.start();
+  await clock.advance(10);
+  // the real RangeSelector over the real engine; only the timer and the uPlot instance are stubs
+  const vm = { key: 'p:0', tagPath: T, aggregation: 'MinMax', drawable: true, status: 'ok', visible: true, isBool: false };
+  const rs = new C.RangeSelector({ engine, reducedProps: () => engine.props, penVMs: () => [vm], rangeSelectorShown: () => true });
+  rs.el = {};
+  rs._width = () => 600;
+  rs._schedule = () => {};
+  rs.update = () => {};
+  rs._fetch();
+  await clock.advance(1000);
+  assert.ok(rs.data && rs.data.pens['p:0'] && rs.data.pens['p:0'].v.length > 10, 'the strip loaded');
+  // a live sample after the history: the strip's live tail (20 °C, like the history)
+  const live = { v: 20, q: GOOD, t: clock.now() + 1 };
+  s.source.emit('values', { 'p:0': live });
+  let drawn = null;
+  rs.u = { setData: (d) => { drawn = d; }, setScale() {}, redraw() {}, bbox: { width: 600 }, pxRatio: 1, over: { clientWidth: 600 }, data: [[]] };
+  rs.pens = [vm];
+  const flat = () => drawn[1].filter((y) => y != null).every((y) => y === drawn[1].find((x) => x != null));
+  rs._setData(true);
+  assert.ok(flat(), 'one value, one level');
+  const requests = engine.metrics.overviewRequests;
+  const sig = rs._fetchSig();
+  // switch to °F: the plots' data (the live tail) is re-mapped by the store, the strip's rows here
+  engine.setProps(C.reduceProps(Object.assign({}, raw, { unitConversions: [C2F] })));
+  near(engine.store.get(engine.pens[0].dataKey).live.v.slice(-1)[0], 68);
+  rs._setData(false);
+  assert.ok(rs.data.pens['p:0'].v.every((x) => Math.abs(x - 68) < 1e-9), 'the strip rows in °F');
+  assert.ok(flat(), 'rows and live tail in one unit (old: 20 °C rows joined with a 68 °F tail)');
+  assert.equal(engine.metrics.overviewRequests, requests, 'no new overview request');
+  assert.equal(rs._fetchSig(), sig, 'and none planned');
+  engine.setProps(C.reduceProps(raw));
+  rs._setData(false);
+  assert.ok(rs.data.pens['p:0'].v.every((x) => Math.abs(x - 20) < 1e-9), 'back in °C');
+  assert.ok(flat());
+  rs.disposed = true;
   engine.dispose();
 });

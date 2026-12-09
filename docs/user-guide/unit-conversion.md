@@ -41,8 +41,9 @@ def transform(self, value, quality, timestamp):
 ```
 
 Put the same binding on every Display Template and chart (or on a view custom property they read). Changing the
-session property updates every open display and chart at once: the chart re-maps the values it already holds, with no
-reload and no new history request.
+session property updates every open display and chart at once: the chart re-maps the values it already holds (plots,
+live values and the overview strip), with no reload and no new history request. Only exact range brush statistics are
+fetched again (one raw request for the selected brush), because their raw samples were converted with the old entry.
 
 ## Which tags convert
 
@@ -68,15 +69,28 @@ write itself are in the tag's units. Converting the entry back would write a rou
 and the limits would be shown in one unit and checked in another. Switch the display back to the tag's units to write.
 Boolean, option-list and String writes are not affected: they never write a converted number.
 
+- A refusal that has nothing to do with units comes first: a user without write permission, a read-only tag, missing
+  capabilities or Bad quality show that reason, not the unit one (switching units would not let them write either).
+- An inline numeric editor that is open when a conversion starts to apply (the user switches units while typing) closes,
+  with the reason in a bubble: its text was typed against the tag's units.
+- Option buttons and lists (`setpoint.options`) write their values as they are, in the tag's units. While a conversion
+  applies, an option without a `label` shows its number with the tag's units (for example `22 °C` on a display that
+  shows °F), and so does the value when `states.useSetpointOptions` shows it by that option. Give the options labels
+  to choose the wording yourself.
+
 **Tag Configuration** shows and edits the tag's own Engineering Units, Low and High, with a note that the display
-shows converted units. The root gets the class `dt--converted` while a conversion applies.
+shows converted units. **Change History** lists what was written, in the tag's own units, and says so while a
+conversion applies. The root gets the class `dt--converted` while a conversion applies.
 
 ## Click To Graph Chart
 
 Each pen uses the entry of its tag's EngUnit, for configured pens and trend-list pens alike. Values are converted once,
 where they enter the browser (history, chunks, live values, anchors, raw fetches, the overview strip), so the axes,
 X-Trace, the pen table (Current, Min, Max, Avg), range brush statistics, CSV and PNG all show converted numbers.
-Automatic axes group pens by the converted label, so a °F pen and a °C pen are on separate axes.
+Automatic axes group pens by the converted label, so a °F pen and a °C pen are on separate axes. Exactly the numbers
+shown under a pen's label are converted: a statistic pen that keeps the tag's units label (Count, Sum, …) also gets
+its raw samples (raw CSV export) in the tag's units, and a pen without history shows its live value converted under
+the converted label.
 
 Aggregated pens convert according to what their numbers are:
 
@@ -87,12 +101,18 @@ Aggregated pens convert according to what their numbers are:
 | Variance (squared units) | value × scale² |
 | Count, Sum, CountOn / CountOff, DurationOn / DurationOff, PctGood / PctBad | not converted; the tag's units label stays |
 
-A bucket Sum would need its sample count to apply the offset, so it is not converted.
+A bucket Sum would need its sample count to apply the offset, so it is not converted. A pen's Engineering Low / High
+are converted the same way as its values (a StdDev pen: × scale), so engineering ranges and limits stay comparable.
 
-Numbers you type into the chart are in **display units**: `axes[].range.min` / `max`,
-`plots[].markers[].value` / `min` / `max` and `display.states.outOfBounds.low` / `high`. Values the chart takes from
-the tag (Engineering Low / High for `range.mode: "engineering"` and `outOfBounds.source: "engineering"`) are converted.
-If a view switches units, bind the manual ranges and markers to the same setting, or use engineering ranges.
+Pen limits are in the **tag's units**, like the Display Template's `bounds.low` / `high`:
+`display.states.outOfBounds.low` / `high` are converted like the pen's values, so the same PLC limit can be bound to a
+Display Template and to a chart pen and both show it at the same place. The settings panel says so under the limits
+and shows the converted limits in use. Values the chart takes from the tag (Engineering Low / High for
+`range.mode: "engineering"` and `outOfBounds.source: "engineering"`) are converted too.
+
+Axis ranges and markers are in **display units**: `axes[].range.min` / `max` and `plots[].markers[].value` / `min` /
+`max` describe the plot itself, so they are not converted. If a view switches units, bind them to the same setting, or
+use engineering ranges.
 
 <!-- nav:bottom -->
 

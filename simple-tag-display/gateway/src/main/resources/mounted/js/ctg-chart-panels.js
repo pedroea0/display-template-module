@@ -179,6 +179,7 @@
       'sp.pen.oobColor': 'Colour outside the limits',
       'sp.pen.oobWidth': 'Width outside (px, only if wider than the pen)',
       'sp.pen.oobLimits': 'Limits in use: {low} – {high}',
+      'sp.pen.oobLimitsConverted': 'Low / high are in the tag’s units ({from}). Limits in use: {low} – {high} {to}',
       'sp.pen.oobInvalid': 'The low limit must be below the high limit.',
       'sp.pen.bool': 'Colour on / off (Boolean)',
       'sp.pen.boolOn': 'Colour when on',
@@ -428,16 +429,30 @@
       'lcl', 'ucl', 'count'];
 
     /**
-     * The limits the chart draws for display.states.outOfBounds `o` (the chart's penStates rule, from the PenVM's meta,
-     * so ChartApi needs no addition): engineering = the tag's EngLow / EngHigh with a configured side overriding it, manual =
-     * the configured sides only; null when no limit is known or low >= high.
+     * A configured out-of-bounds limit (tag units) in the pen's display units: the chart's rule for its values
+     * (unitConversions; conv = the PenVM's conversion {kind, scale, offset}, null = none): value x * scale + offset,
+     * delta (Range, StdDev) x * scale, square (Variance) x * scale².
      */
-    function oobLimits(o, meta) {
+    function oobConvert(conv, x) {
+      if (!conv || typeof x !== 'number' || !isFinite(x) || !(conv.scale > 0)) return x;
+      var off = typeof conv.offset === 'number' && isFinite(conv.offset) ? conv.offset : 0;
+      if (conv.kind === 'value') return x * conv.scale + off;
+      if (conv.kind === 'delta') return x * conv.scale;
+      if (conv.kind === 'square') return x * conv.scale * conv.scale;
+      return x;
+    }
+    /**
+     * The limits the chart draws for display.states.outOfBounds `o` (the chart's penStates rule, from the PenVM's meta
+     * and conversion, so ChartApi needs no addition): engineering = the tag's EngLow / EngHigh with a configured side
+     * overriding it, manual = the configured sides only; null when no limit is known or low >= high. The configured
+     * sides are in the tag's units and shown converted like the pen (oobConvert); meta already is in display units.
+     */
+    function oobLimits(o, meta, conv) {
       if (!o) return null;
       var eng = o.source === 'engineering' && meta ? meta : null;
       var fin = function (x) { return typeof x === 'number' && isFinite(x); };
-      var low = o.low != null ? o.low : eng && fin(eng.engLow) ? eng.engLow : null;
-      var high = o.high != null ? o.high : eng && fin(eng.engHigh) ? eng.engHigh : null;
+      var low = o.low != null ? oobConvert(conv, o.low) : eng && fin(eng.engLow) ? eng.engLow : null;
+      var high = o.high != null ? oobConvert(conv, o.high) : eng && fin(eng.engHigh) ? eng.engHigh : null;
       if (low != null && high != null && !(high > low)) return null;
       return low == null && high == null ? null : { low: low, high: high };
     }
@@ -2444,11 +2459,14 @@
             if (o.low != null && o.high != null && !(o.low < o.high)) {
               out.push(h('p', { key: 'ooberr', className: 'ctg-pnl__error', role: 'alert' }, t('sp.pen.oobInvalid')));
             } else {
-              var lim = oobLimits(o, vm && vm.meta);
-              var fmt = function (x) { return x == null ? '—' : String(x); };
+              var conv = vm && vm.conversion;
+              var lim = oobLimits(o, vm && vm.meta, conv);
+              // converted limits: no binary noise (22.5 °C = 72.5 °F, not 72.50000000000001)
+              var fmt = function (x) { return x == null ? '—' : String(conv ? Number(x.toPrecision(12)) : x); };
               if (lim) {
                 out.push(h('p', { key: 'oobuse', className: 'ctg-pnl__muted', 'data-ctg': 'pen-states-limits' },
-                  t('sp.pen.oobLimits', { low: fmt(lim.low), high: fmt(lim.high) })));
+                  conv ? t('sp.pen.oobLimitsConverted', { low: fmt(lim.low), high: fmt(lim.high), to: conv.to || '', from: conv.from })
+                    : t('sp.pen.oobLimits', { low: fmt(lim.low), high: fmt(lim.high) })));
               }
             }
             out.push(h(ColorField, { key: 'oobc', id: id('oobColor'), label: t('sp.pen.oobColor'), value: o.color, fallback: tk.warn,

@@ -247,6 +247,7 @@
       'hist.bad': 'Failed',
       'hist.uncertain': 'Unconfirmed',
       'hist.limit': 'Newest {n} entries',
+      'hist.converted': 'Values here are in the tag’s own units ({from}), not the converted units this display shows.',
       // display-worded error texts (STEP_TOO_LARGE also covers a step guard with an unknown current value)
       'error.STEP_TOO_LARGE': function (d) {
         var max = d && d.max != null ? d.max : null;
@@ -628,12 +629,27 @@
     }
 
     /** Value/state options shown for the value: states.options, else setpoint.options labels (useSetpointOptions). */
-    function stateOptions(cfg) {
+    function stateOptions(cfg, snap) {
       if (cfg.states.options.length) return cfg.states.options;
       if (cfg.states.useSetpointOptions && cfg.setpoint.options.length) {
-        return cfg.setpoint.options.map(function (o) { return { value: o.value, label: o.label === '' ? String(o.value) : o.label }; });
+        return cfg.setpoint.options.map(function (o) { return { value: o.value, label: o.label === '' ? optionValueLabel(cfg, snap, o.value) : o.label }; });
       }
       return [];
+    }
+    /**
+     * The label of a setpoint option without one: its value. While a unitConversions entry applies to a numeric tag, a
+     * number also gets the tag's own units ("22 °C"): option values are written as they are, in the tag's units, while
+     * the display shows another unit, so a bare "22" would read as 22 °F.
+     */
+    function optionValueLabel(cfg, snap, value) {
+      var s = String(value);
+      var numeric = typeof value === 'number' ? isFinite(value) : typeof value === 'string' && value.trim() !== '' && isFinite(Number(value));
+      var dt = snap && snap.meta ? snap.meta.dataType : null;
+      if (dt == null && snap && snap.value) dt = snap.value.type;
+      var fam = NS.format.dataTypeFamily(dt);
+      if (!numeric || (fam !== 'int' && fam !== 'float') || !unitConversion(cfg, snap)) return s;
+      var u = unitsText(cfg, snap);
+      return u ? s + ' ' + u : s;
     }
 
     /** Options for NS.format.value. */
@@ -642,7 +658,7 @@
       return {
         format: v.format, decimals: v.decimals, dateFormat: v.dateFormat, nullText: v.nullText, loadingText: v.loadingText,
         maxArrayItems: v.maxArrayItems, trueText: cfg.states.boolean.trueText, falseText: cfg.states.boolean.falseText,
-        states: stateOptions(cfg), unmatchedText: cfg.states.unmatchedText,
+        states: stateOptions(cfg, snap), unmatchedText: cfg.states.unmatchedText,
         tagFormat: snap && snap.meta && typeof snap.meta.formatString === 'string' ? snap.meta.formatString : '',
         locale: env && env.locale, timeZone: env && env.timeZone,
       };
@@ -844,6 +860,12 @@
      * mode; data and configuration problems (no tag, bad quality, stale, unsupported type…) still show as at runtime.
      */
     var PREVIEW_AS_ALLOWED = { LOADING: 1, DESIGNER_READ_ONLY: 1, AUTH_REQUIRED: 1, FORBIDDEN_ROLE: 1, WRITE_DENIED: 1 };
+    /** Why a converted number cannot be typed in (UNIT_CONVERTED): '' when no conversion applies. */
+    function unitConvertedText(cfg, snap) {
+      var uc = unitConversion(cfg, snap);
+      if (!uc) return '';
+      return t(uc.to ? 'guard.unitConverted' : 'guard.unitConvertedNoLabel', { to: uc.to, from: uc.from });
+    }
     function writeGuard(cfg, d, env) {
       var snap = d && d.snap;
       var e = env || {};
@@ -854,6 +876,9 @@
       var state = dataState(snap);
       var caps = snap && snap.capabilities && snap.capabilities.write;
       var q = snap && snap.value ? NS.quality.level(snap.value.q) : 'good';
+      // a number shown converted (unitConversions) is never entered here: the operator would type the shown unit
+      // and the tag would store it as its own. Option lists, Booleans and strings carry no unit and stay writable.
+      var converted = (kind === 'int' || kind === 'float') && !!unitConversion(cfg, snap);
       var code = null;
       if (d && d.stale) code = 'STALE';
       else if (e.frameBlocked) code = 'FRAME';
@@ -863,12 +888,12 @@
       else if (state === 'NOT_FOUND') code = 'TAG_NOT_FOUND';
       else if (state === 'ACCESS_DENIED') code = 'ACCESS_DENIED';
       else if (kind === 'unsupported') code = 'UNSUPPORTED_TYPE';
-      // a number shown converted (unitConversions) is never entered here: the operator would type the shown unit
-      // and the tag would store it as its own. Option lists, Booleans and strings carry no unit and stay writable.
-      else if ((kind === 'int' || kind === 'float') && unitConversion(cfg, snap)) code = 'UNIT_CONVERTED';
       else if (!caps) code = 'LOADING';
       else if (!caps.allowed) code = caps.reason || 'LOADING';
       else if ((q === 'bad' || q === 'error') && !sp.allowOnBadQuality) code = 'BAD_QUALITY';
+      // after the capability and quality refusals: a user who may not write (or not now) is told the real reason,
+      // not "switch back to the tag's units" (which would not let them write either)
+      else if (converted) code = 'UNIT_CONVERTED';
       // a String the gateway pushed shortened (ValueCodec MAX_STRING) must never seed an editor: a
       // partial edit would write the shortened text back and silently drop the rest of the value
       else if (kind === 'string' && snap && snap.value && snap.value.truncated) code = 'VALUE_TRUNCATED';
@@ -882,7 +907,9 @@
       // interactive in design mode (canInteract false gates every handler); preview mode follows the runtime rules.
       if (e.canInteract === false) {
         g.preview = true;
-        if (code !== null && PREVIEW_AS_ALLOWED[code]) code = null;
+        // the conversion is checked after the viewer-dependent reasons, so it still greys the preview out once they
+        // are ignored (at runtime it refuses typed entry for every user)
+        if (code !== null && PREVIEW_AS_ALLOWED[code]) code = converted ? 'UNIT_CONVERTED' : null;
       }
       g.code = code;
       g.allowed = code === null;
@@ -896,10 +923,7 @@
       else if (code === 'WRITE_DENIED') g.text = t('guard.writeDenied');
       else if (code === 'VALUE_TRUNCATED') g.text = t('sp.truncated', { max: snap && snap.value && typeof snap.value.v === 'string' ? snap.value.v.length : 4096 });
       else if (code === 'VALUE_MULTILINE') g.text = t('sp.multiline');
-      else if (code === 'UNIT_CONVERTED') {
-        var uc = unitConversion(cfg, snap);
-        g.text = t(uc.to ? 'guard.unitConverted' : 'guard.unitConvertedNoLabel', { to: uc.to, from: uc.from });
-      }
+      else if (code === 'UNIT_CONVERTED') g.text = unitConvertedText(cfg, snap);
       else if (code && caps && !caps.allowed && code === caps.reason) g.text = errText(capErr(caps));   // names a gateway setting
       else if (code) g.text = errText({ code: code });
       return g;
@@ -1204,7 +1228,7 @@
       if ((state === 'CONNECTING' || state === 'LOADING') && e.designMode && cfg.tagPathTrimmed) {
         // design mode shows a representative value until the gateway's first one arrives, so the
         // configured format, colours and font sizes can be judged at once (never at runtime / in preview mode)
-        var so = stateOptions(cfg);
+        var so = stateOptions(cfg, snap);
         vm.valueText = so.length ? so[0].label : NS.format.number(123.4, pattern, e.locale);
         vm.valueTitle = t('dt.placeholder.title');
         vm.placeholder = true;
@@ -1878,19 +1902,22 @@
       if (!nonNegative) return { inputMode: 'text', needsSign: true };
       return { inputMode: kind === 'int' ? 'numeric' : 'decimal', needsSign: false };
     }
-    /** Value labels of a Boolean / options write ([{value, label, disabled}]). */
-    function choiceOptions(cfg, kind) {
+    /**
+     * Value labels of a Boolean / options write ([{value, label, disabled}]). snap: the tag's snapshot, so an unlabelled
+     * number names the tag's units while a unitConversions entry applies (optionValueLabel).
+     */
+    function choiceOptions(cfg, kind, snap) {
       if (kind === 'boolean') {
         return [{ value: true, label: cfg.states.boolean.trueText || 'true' },
           { value: false, label: cfg.states.boolean.falseText || 'false' }];
       }
       return cfg.setpoint.options.map(function (o) {
-        return { value: o.value, label: o.label === '' ? String(o.value) : String(o.label), disabled: o.isDisabled };
+        return { value: o.value, label: o.label === '' ? optionValueLabel(cfg, snap, o.value) : String(o.label), disabled: o.isDisabled };
       });
     }
     /** Index of the current value among the write choices; -1 when it matches none. */
     function choiceIndex(cfg, kind, snap) {
-      var opts = choiceOptions(cfg, kind);
+      var opts = choiceOptions(cfg, kind, snap);
       var cur = snap && snap.value ? snap.value.v : undefined;
       for (var i = 0; i < opts.length; i++) if (NS.util.looseEqual(opts[i].value, cur)) return i;
       return -1;
@@ -1900,8 +1927,8 @@
       return c === 'buttons' || (c === 'auto' && n <= 5);
     }
     /** Display text of a value about to be written (confirm texts). */
-    function choiceLabel(cfg, kind, value) {
-      var opts = choiceOptions(cfg, kind);
+    function choiceLabel(cfg, kind, value, snap) {
+      var opts = choiceOptions(cfg, kind, snap);
       for (var i = 0; i < opts.length; i++) if (NS.util.looseEqual(opts[i].value, value)) return opts[i].label;
       return String(value);
     }
@@ -1936,7 +1963,7 @@
         var choice = null;
         if (kind === 'options' || kind === 'boolean') {
           var cur = snap && snap.value ? snap.value.v : null;
-          var opts = choiceOptions(props.cfg, kind);
+          var opts = choiceOptions(props.cfg, kind, snap);
           for (var i = 0; i < opts.length; i++) if (NS.util.looseEqual(opts[i].value, cur)) { choice = i; break; }
         }
         this.state = {
@@ -1968,7 +1995,7 @@
         var p = this.props, s = this.state, cfg = p.cfg, snap = p.d.snap, env = p.env;
         if (s.kind === 'unsupported') return { ok: false, error: t('sp.unsupported', { type: (snap && snap.meta && snap.meta.dataType) || '?' }) };
         if (s.kind === 'options' || s.kind === 'boolean') {
-          var opts = choiceOptions(cfg, s.kind);
+          var opts = choiceOptions(cfg, s.kind, snap);
           var o = s.choice != null ? opts[s.choice] : null;
           if (!o || o.disabled) return { ok: false, error: t('sp.choose') };
           return { ok: true, value: o.value, label: o.label };
@@ -2110,7 +2137,7 @@
         if (mx != null) help.push(t('sp.maxStep', { max: fmtExact(mx, cfg, snap, env) + (units ? '\u00A0' + units : '') }));
         var control;
         if (s.kind === 'options' || s.kind === 'boolean') {
-          var opts = choiceOptions(cfg, s.kind);
+          var opts = choiceOptions(cfg, s.kind, snap);
           if (useButtons(cfg, opts.length)) {
             control = h(NS.ui.Choice, {
               id: this.inputId, options: opts, value: s.choice != null && opts[s.choice] ? opts[s.choice].value : undefined,
@@ -2352,6 +2379,7 @@
         var self = this;
         var p = this.props, s = this.state;
         var tz = p.env.timeZone;
+        var conv = unitConversion(p.cfg, p.d && p.d.snap);
         var body;
         if (s.loading && !s.rows) body = h('div', { className: 'ctg-status ctg-status--busy', 'aria-live': 'polite' }, h(NS.ui.Spinner, null), ' ' + t('hist.loading'));
         else if (s.error) body = h('div', { className: 'ctg-status ctg-status--error', role: 'alert' }, s.error);
@@ -2383,6 +2411,10 @@
           ],
         },
         h('div', { className: 'dt-dlg__path' }, p.target.tagPath + ' \u00B7 ' + t('hist.limit', { n: p.cfg.menu.changeHistory.limit })),
+        // unitConversions: the audit trail holds what was written, in the tag's own units; say so while the display
+        // shows others (a "22 (was 21)" next to a value shown in \u00B0F)
+        conv ? h('div', { className: 'dt-dlg__notice dt-dlg__notice--units', role: 'note', 'data-dt-converted': '1' },
+          t('hist.converted', { from: conv.from })) : null,
         body);
       }
     }
@@ -2537,6 +2569,13 @@
             this.setState({ edit: null, confirm: null });
             this._bubble(t('sp.editTargetChanged'), 'error');
             e = null;
+          } else if ((e.kind === 'int' || e.kind === 'float') && unitConversion(cfg, snap)) {
+            // a unitConversions entry started to apply while a number was being typed: the text was entered against
+            // the tag's units, the display now shows others and typed entry stays off while it does (writeGuard
+            // UNIT_CONVERTED). Not a "blocked until it clears" editor: it closes, like a changed target, with the reason.
+            this.setState({ edit: null, confirm: null });
+            this._bubble(unitConvertedText(cfg, snap), 'warn');
+            e = null;
           } else if ((e.blocked || null) !== blocked) {
             e = Object.assign({}, e, { blocked: blocked });
             this.setState({ edit: e });
@@ -2546,7 +2585,9 @@
         if (e && !e.busy) {
           if (d.valueSeq !== pd.valueSeq) {
             var env = this._env();
-            var txt = resolve(cfg, d, env).valueText;
+            // the value and its units as the display shows them (a converted value with the converted units)
+            var nowVm = resolve(cfg, d, env);
+            var txt = nowVm.valueText;
             // Live updates never overwrite what the operator is working with — with ONE narrow
             // exception: a text editor that is untouched AND still has its whole text selected
             // (the state edit mode opens in) takes the live value, so the first keystroke / ArrowUp never starts
@@ -2564,7 +2605,7 @@
               else if (txt !== e.shownText) this.setState({ edit: ne });
             } else if (txt !== e.shownText) {
               this.setState({ edit: Object.assign({}, e, { shownText: txt }) });
-              this._bubble(t('bubble.currentChanged', { value: txt + (unitsText(cfg, snap) ? '\u00A0' + unitsText(cfg, snap) : '') }), 'info', 4000);
+              this._bubble(t('bubble.currentChanged', { value: txt + (nowVm.unitsText ? '\u00A0' + nowVm.unitsText : '') }), 'info', 4000);
             }
           }
         }
@@ -3183,7 +3224,7 @@
         var ed = this.state.edit;
         if (!ed || ed.busy) return;
         if (this._selectNav) {
-          var opts = choiceOptions(this.props.props, ed.kind);
+          var opts = choiceOptions(this.props.props, ed.kind, this.props.delegate && this.props.delegate.snap);
           if (opts[i] && !opts[i].disabled) this.setState({ edit: Object.assign({}, ed, { choice: i }) });
           return;
         }
@@ -3194,7 +3235,7 @@
         var self = this;
         var cfg = this.props.props;
         var ed = this.state.edit;
-        var opts = choiceOptions(cfg, ed.kind);
+        var opts = choiceOptions(cfg, ed.kind, this.props.delegate && this.props.delegate.snap);
         var o = opts[i];
         if (!o || o.disabled) return;
         if (ed.blocked) { this._bubble(ed.blocked, 'error'); return; }
@@ -3341,7 +3382,7 @@
         if (editing) {
           var busy = ed.busy;
           if (ed.kind === 'options' || ed.kind === 'boolean') {
-            var opts = choiceOptions(cfg, ed.kind);
+            var opts = choiceOptions(cfg, ed.kind, this.props.delegate && this.props.delegate.snap);
             parts.push(h('select', {
               key: 'sel', ref: this._setInput, className: 'dt-select', value: ed.choice < 0 ? '' : String(ed.choice), disabled: busy,
               'aria-label': t('sp.new') + ' \u2014 ' + (vm.labelText || vm.tagName),
@@ -3621,6 +3662,8 @@
       valuePattern: valuePattern,
       unitConversion: unitConversion,
       convertedPattern: convertedPattern,
+      choiceOptions: choiceOptions,
+      stateOptions: stateOptions,
       ConfigDialog: DtConfigDialog,
       displayedNumber: displayedNumber,
       displayTolerance: displayTolerance,
